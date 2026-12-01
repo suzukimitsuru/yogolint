@@ -64,6 +64,10 @@ ignore-paths = []
 unknown-word = "warning"
 function-noun-verb-order = "warning"
 
+# 文脈で意味が変わる禁止語(辞書で context-word = true の語。標準辞書では flag)は、ここに書いたときだけ禁止する
+[rules.denied-word]
+context-words = ["flag"]
+
 # 品詞の規則は表にして、重大度と認める品詞(allow)を書ける。省いた項目は言語の慣習に従う
 # Rust の既定値は、関数名の先頭語が全ての品詞、値の名前の末尾語が名詞と前置詞。動詞で始まる名前だけにするなら:
 [rules.function-first-word-part-of-speech]

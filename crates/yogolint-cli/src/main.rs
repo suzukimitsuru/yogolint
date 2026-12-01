@@ -164,6 +164,7 @@ impl Workspace {
             user_files.push(DictFile::parse(&path.display().to_string(), &text)?);
         }
         let dictionary = Dictionary::load(&config.builtin_dictionaries, &user_files)?;
+        config.validate(&dictionary).map_err(anyhow::Error::msg)?;
         Ok(Workspace {
             base_dir,
             config,

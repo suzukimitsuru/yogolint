@@ -150,6 +150,10 @@ pub struct DenyEntry {
     #[serde(default)]
     pub kinds: Vec<Kind>,
     pub severity: Option<Severity>,
+    /// 文脈で意味が変わる禁止語か(CLI のフラグの flag)。既定では禁止せず、
+    /// 設定 `[rules.denied-word]` の `context-words` に書いたリポジトリだけで禁止する
+    #[serde(default, rename = "context-word")]
+    pub context_word: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -248,6 +252,8 @@ pub struct DeniedWord {
     pub position: Position,
     pub kinds: Vec<Kind>,
     pub severity: Severity,
+    /// 文脈で意味が変わる禁止語か
+    pub context_word: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -345,6 +351,7 @@ impl Dictionary {
                 position: entry.position,
                 kinds: entry.kinds.clone(),
                 severity: entry.severity.unwrap_or(Severity::Warning),
+                context_word: entry.context_word,
             };
             for alias in &entry.avoid {
                 self.denied
@@ -380,6 +387,19 @@ impl Dictionary {
                 entry.pos.push(p.clone());
             }
         }
+    }
+
+    /// 文脈で意味が変わる禁止語(辞書で `context-word = true` の語)
+    pub fn context_words(&self) -> Vec<&str> {
+        let mut words: Vec<&str> = self
+            .denied
+            .values()
+            .filter(|denied| denied.context_word)
+            .map(|denied| denied.word.as_str())
+            .collect();
+        words.sort_unstable();
+        words.dedup();
+        words
     }
 
     pub fn is_allowed(&self, word: &str) -> bool {

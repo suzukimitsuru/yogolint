@@ -306,7 +306,10 @@ impl Linter {
                     Position::Last => position.last,
                 };
                 let kind_ok = denied.kinds.is_empty() || denied.kinds.contains(&kind);
-                if position_ok && kind_ok {
+                // 文脈で意味が変わる禁止語は、設定の context-words に書いたときだけ禁止する
+                let context_ok =
+                    !denied.context_word || self.config.rules.denied_word.context_words.contains(&denied.word);
+                if position_ok && kind_ok && context_ok {
                     let reason = denied.reason.clone().unwrap_or_else(|| "禁止語".into());
                     let message = if denied.word == *candidate {
                         format!("{text}: {reason}")
@@ -988,6 +991,26 @@ allow = ["noun"]
         assert_eq!(
             check("fn load(order2: u8) {}"),
             vec![("order2".into(), Rule::DeniedPattern, Severity::Error)]
+        );
+    }
+
+    #[test]
+    fn context_words_are_denied_only_when_configured() {
+        // flag は文脈で意味が変わる禁止語なので、既定では禁止しない(CLI・OS のフラグ)
+        assert_eq!(check("fn load(flag: u8, flags: u8) {}"), vec![]);
+        let config = Config::from_toml("[rules.denied-word]\ncontext-words = [\"flag\"]").unwrap();
+        let findings: Vec<(String, Rule)> = linter(config)
+            .check_source(Language::Rust, "fn load(flag: u8, flags: u8) {}")
+            .unwrap()
+            .into_iter()
+            .map(|finding| (finding.word, finding.rule))
+            .collect();
+        assert_eq!(
+            findings,
+            [
+                ("flag".to_string(), Rule::DeniedWord),
+                ("flags".to_string(), Rule::DeniedWord)
+            ]
         );
     }
 
