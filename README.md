@@ -12,7 +12,7 @@
 cargo install --path crates/yogolint-cli
 
 yogolint check [paths]            # 検査する(--format text|json、--max-warnings N)
-yogolint words [paths]            # 未知語を出現回数の多い順に一覧する(ドメイン辞書づくりの起点)
+yogolint words [paths]            # 未知語を出現回数の多い順に一覧する(--format toml でドメイン辞書の下書き)
 yogolint dicts export             # 埋め込みの標準辞書を dicts/ に書き出す(--out、--layer、--force)
 ```
 
@@ -50,7 +50,7 @@ languages = ["rust"]
 include = ["src/**"]
 exclude = ["**/generated/**"]
 kinds = ["function", "type", "value", "constant"]
-builtin-dictionaries = ["verbs", "nouns", "abbrev", "deny"]   # 埋め込み辞書のうち使う層
+builtin-dictionaries = ["verbs", "nouns", "abbrev", "deny", "english", "tech"]   # 埋め込み辞書のうち使う層
 dictionaries = ["dicts/domain.toml"]                          # 同じ層の埋め込み辞書を置き換える
 allow-compound-words = false
 min-word-length = 2
@@ -82,12 +82,22 @@ allow = ["noun", "preposition"]   # started_at、引数の from / to
 
 ```text
 crates/yogolint-core   抽出・分割・正規化・照合(入出力なし)
-  dicts/               埋め込みの標準辞書(verbs・nouns・abbrev・deny)
+  dicts/               埋め込みの標準辞書(verbs・nouns・abbrev・deny・english・tech)
   queries/rust/        tree-sitter-rust 同梱の tags.scm を補う names.scm
 crates/yogolint-cli    yogolint コマンド
 dicts/domain.toml      このリポジトリ自身のドメイン辞書(yogo を例外として登録)
 ```
 
+## ドメイン辞書の作り方
+
+```bash
+yogolint words --format toml > dicts/domain.toml
+```
+
+下書きから略語・誤字の行を消し(展開すべき略語は abbrev 層の avoid へ)、品詞(pos)と訳語(ja)を確かめてから、`yogolint.toml` の `dictionaries` に加える。
+
 ## ライセンス
 
 MIT または Apache-2.0 のいずれか([LICENSE-MIT](LICENSE-MIT)、[LICENSE](LICENSE))。
+
+標準辞書の english 層(`crates/yogolint-core/dicts/english.toml`)は、[ESDB](https://github.com/en-wl/wordlist)(English Speller Database)から `tools/esdb-to-toml.py` で生成した。ESDB の著作権表示(Copyright 2000-2026 by Kevin Atkinson)と許諾条件は、同ファイルの先頭にある。

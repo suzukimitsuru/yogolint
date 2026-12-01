@@ -138,6 +138,29 @@ pub fn print_words_text(counts: &[WordCount]) {
     eprintln!("{} 語", counts.len());
 }
 
+/// ドメイン辞書の下書きを TOML で出す。品詞は名詞と仮置きし、訳語は空にする
+pub fn print_words_toml(counts: &[WordCount]) {
+    println!("# yogolint words --format toml で作ったドメイン辞書の下書き。");
+    println!("# 略語・誤字の行は消し(展開すべき略語は abbrev 層の avoid へ)、品詞(pos)と訳語(ja)を確かめてから使う。");
+    println!("version = 1");
+    println!("layer = \"domain\"");
+    for count in counts {
+        println!();
+        println!(
+            "# 出現 {} 回、{}(例: {} {})",
+            count.count,
+            count.rule.as_str(),
+            count.example,
+            count.location
+        );
+        println!("[[terms]]");
+        println!("word = \"{}\"", count.word);
+        println!("pos = \"noun\"");
+        println!("ja = \"\"");
+    }
+    eprintln!("{} 語", counts.len());
+}
+
 pub fn print_words_json(counts: &[WordCount]) -> Result<()> {
     println!("{}", serde_json::to_string_pretty(counts)?);
     Ok(())

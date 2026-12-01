@@ -41,11 +41,11 @@ enum Command {
         #[arg(long)]
         max_warnings: Option<usize>,
     },
-    /// 未知語を出現回数の多い順に一覧する
+    /// 未知語を出現回数の多い順に一覧する。`--format toml` でドメイン辞書の下書きを出す
     Words {
         paths: Vec<PathBuf>,
-        #[arg(long, value_enum, default_value_t = Format::Text)]
-        format: Format,
+        #[arg(long, value_enum, default_value_t = WordsFormat::Text)]
+        format: WordsFormat,
         /// 表示する件数
         #[arg(long)]
         limit: Option<usize>,
@@ -77,6 +77,14 @@ enum DictsCommand {
 enum Format {
     Text,
     Json,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum WordsFormat {
+    Text,
+    Json,
+    /// ドメイン辞書(domain 層)の下書き
+    Toml,
 }
 
 fn main() -> ExitCode {
@@ -123,8 +131,9 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 counts.truncate(limit);
             }
             match format {
-                Format::Text => output::print_words_text(&counts),
-                Format::Json => output::print_words_json(&counts)?,
+                WordsFormat::Text => output::print_words_text(&counts),
+                WordsFormat::Json => output::print_words_json(&counts)?,
+                WordsFormat::Toml => output::print_words_toml(&counts),
             }
             Ok(ExitCode::SUCCESS)
         }

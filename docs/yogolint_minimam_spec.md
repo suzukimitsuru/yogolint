@@ -95,7 +95,7 @@ cspellと同じく「区切り文字 → 大小文字の境界 → 数字」の�
 
 **TOMLを唯一の原本**とし、品詞・定義・対語・避ける同義語・重大度を持たせる。cspell互換の `.txt` はTOMLから生成し、エディタの綴り検査と同じ語彙を共有する。
 
-辞書は5層に分ける。
+辞書は7層に分ける。
 
 | 層 | ファイル例 | 内容 |
 | --- | --- | --- |
@@ -104,6 +104,32 @@ cspellと同じく「区切り文字 → 大小文字の境界 → 数字」の�
 | nouns | dicts/general-nouns.toml | 汎用・技術名詞(id, url, json, list など) |
 | abbrev | dicts/abbrev.toml | 許す略語と、展開すべき略語(cnt → count) |
 | deny | dicts/deny.toml | 禁止語と禁止パターン(付録B) |
+| english | dicts/english.toml | 一般の英単語(約 7.9 万語、変化形を含む)。ESDB から生成する(下記) |
+| tech | dicts/tech.toml | 一般の英語辞書に無いが、分野を問わずコードで使う技術用語(stdin・mutex・symlink・usize など) |
+
+english・tech 層は大量の語を持つ一般の層で、他の層に無い語だけを許す。他の層に同じ語があれば、その層の品詞を使う(english の品詞を足さない)。
+
+english 層の作り方:
+
+- [ESDB](https://github.com/en-wl/wordlist)(English Speller Database。SCOWL の後継)から、`tools/esdb-to-toml.py` で生成する。手で編集しない。
+- 大きさ(よく使われる度合い)60 以下の米語。60 は作者が綴りの誤りが無いと確かめた大きさ。70 は誤検出率が 1〜3 ポイント下がるが、略語と同じ綴りの語(ident・prog・combi)が増えるので採らない。
+- 品詞は ESDB の基本品詞を使う(名詞・動詞・形容詞・副詞・前置詞・接続詞・限定詞・代名詞・間投詞)。
+- 略語・接頭辞・接尾辞・縮約形・固有名詞(人名・地名・商標など)は除く。数詞(two・third)は含む。
+- 2文字の語は、よく使う機能語(an・as・at・be・by・do・go・he・if・in・is・it・me・my・no・of・on・or・so・to・up・we)だけにする。op・re・hi・us のような略語と同じ綴りの語を許さないため。
+- 3文字以上で略語と同じ綴りになる英単語(res・pat・cap・lit・var など 21 語)は、abbrev 層の avoid に登録して展開を求める(res → result)。正規の語は名詞にして、位置を問わず報告する。
+- ライセンス: ESDB の著作権表示(Copyright 2000-2026 by Kevin Atkinson。MIT に似た寛容な条件)を english.toml の先頭に残す。大きさ 80 以下の米語の一覧なので、追加の条件は無い。
+- バイナリは約 1.2 MB 大きくなる(5.5 MB → 6.8 MB)。
+
+語と品詞だけを持つ大量の語は、`[words]` の表に品詞ごとの一覧で書ける:
+
+```toml
+version = 1
+layer = "tech"
+
+[words]
+noun = ["mutex", "stdin", "symlink"]
+adjective = ["async", "mut"]
+```
 
 TOMLの形式:
 
@@ -239,7 +265,7 @@ languages = ["rust"]
 include = ["src/**"]
 exclude = ["**/generated/**"]
 kinds = ["function", "type", "value", "constant"]
-builtin-dictionaries = ["verbs", "nouns", "abbrev", "deny"]   # 埋め込み辞書のうち使う層
+builtin-dictionaries = ["verbs", "nouns", "abbrev", "deny", "english", "tech"]   # 埋め込み辞書のうち使う層
 dictionaries = ["dicts/domain.toml"]
 allow-compound-words = false
 min-word-length = 2
@@ -269,7 +295,7 @@ allow = ["noun", "preposition"]
 | コマンド | 働き |
 | --- | --- |
 | yogolint check \[paths\] | 検査する。`--format text/json/sarif`、`--diff <ref>` |
-| yogolint words \[paths\] | 未知語を出現回数の多い順に一覧する。ドメイン辞書づくりの起点 |
+| yogolint words \[paths\] | 未知語を出現回数の多い順に一覧する。ドメイン辞書づくりの起点。`--format toml` でドメイン辞書の下書きを出す(品詞は名詞と仮置き、訳語は空) |
 | yogolint build-dict | TOML辞書からcspell用 .txt を生成する |
 | yogolint baseline | 現状の違反を記録する |
 | yogolint dicts export | 埋め込みの標準辞書をTOMLファイルに書き出す。--out、--layer、--force |
@@ -481,7 +507,7 @@ create と new、init と initialize はどちらを正にするか組織ごと�
 
 標準辞書の埋め込みと書き出し:
 
-- 標準辞書(verbs・nouns・abbrev・deny の4層)は `include_str!` でバイナリに埋め込む。辞書ファイルを置かなくても動く。
+- 標準辞書(verbs・nouns・abbrev・deny・english・tech の6層)は `include_str!` でバイナリに埋め込む。辞書ファイルを置かなくても動く。
 - `yogolint dicts export [--out dicts/] [--layer verbs,deny] [--force]` で、埋め込み辞書をTOMLファイルに書き出す。既定の出力先は `dicts/`。同名のファイルがあれば、`--force` が無い限り上書きしない。
 - 書き出したファイルの先頭に、yogolint の版と「標準辞書から書き出した」旨のコメントを入れる。版を上げたときの差分の確認に使う。
 - 同じ層のファイルを `dictionaries` に指定すると、その層の埋め込み辞書は使わない(結合せず置き換える)。書き出して編集し、指定する、という手順で標準辞書を作り変えられる。
@@ -508,6 +534,10 @@ create と new、init と initialize はどちらを正にするか組織ごと�
 | 関数名の先頭語(言語の慣習) | 動詞か述語接頭辞 | 言語ごとに広げる。Rust は名詞・形容詞と先頭語の new を許す | Rust の getter・コンストラクタの慣習(誤検出 361 件)のため。これで自リポジトリの `ignore-words = ["new"]` も不要になった |
 | テスト関数 | — | 品詞位置を検査しない | テスト名は文で書くため(誤検出 189 件) |
 | 短い語の判定 | 許可層に無く minWordLength 未満の語を報告する | 辞書を引く前に長さで判定する | 冠詞として許可された1文字の `a` が報告されず、品詞の規則で info になっていたため(誤検出 209 件。変数名の `a`、区別の記号の `afd_a`、アルファ値の `luma_a` で、冠詞の用例は無かった)(2026年11月27日) |
+| 一般の英単語 | 標準辞書は verbs・nouns・abbrev・deny の4層 | ESDB から生成した english 層と、技術用語の tech 層を加えた。辞書に `[words]` の表(品詞ごとの語の一覧)を書けるようにした | 誤検出の 98% が辞書不足だったため(2026年12月1日) |
+| 連結語の分解 | 辞書の語の連結として分解する | english・tech 層の4文字未満の語は部品にしない | english 層の er・sh・uni などで matcher を match / er と分けるのを防ぐ |
+| 原形化 | -s / -es / -ies / -ed / -ing | 動作主の名詞 -er / -ers も外す(語幹が4文字以上のとき。matcher → match、parser → parse) | 一般の英語辞書に無い動作主の名詞(matcher・poller・renderer)が多いため |
+| ドメイン辞書の下書き | — | `yogolint words --format toml` でドメイン辞書の下書きを出す | ドメイン辞書を作る手間を減らすため。未決事項の「ドメイン辞書の初版を作る手順」に当たる |
 | 言語の標準の用語 | — | Rust の drop・clone・acquire・release・store・seek・display を、避ける同義語に当たっても許す | 標準辞書の同義語と意味が違うため(誤検出 136 件)。free は Rust 標準の用語でないので、今までどおり報告する(2026年11月27日) |
 | 語順の規則 | — | 規則 `function-noun-verb-order` を加えた(関数名が名詞で始まり、後ろに動詞がある) | 名詞で始まる関数名を許すと、`user_delete` のような日本語の語順の名前を見逃すため(2026年11月27日に決定。今後の検討で変わりうる) |
 | 値の名前の末尾語 | 名詞 | value種別は前置詞で終わってもよい。to / from / as / into / with の品詞に preposition を加えた | `started_at`、引数の `from` / `to` の慣用名(誤検出 57 件) |
@@ -717,6 +747,47 @@ create と new、init と initialize はどちらを正にするか組織ごと�
 - 残った規則の誤りは、文脈で意味が変わる禁止語(flag・master・bar・handle、138 件)、副詞・前置詞で始まる getter(37 件)、意味のある数字に当たる連番(12 件)、原形化で lens → len が avoid に当たる(1 件)。
 - 誤検出率は 62〜78% のままで、基準の 20% に届くかは引き続き改善4(標準辞書を広げる)で決まる。
 
+### 一般の英単語と技術用語を加えた後の計測
+
+2026年12月1日、english 層と tech 層を加え、測り方を改めて計測した。
+
+測り方の変更(2026年12月1日に決定):
+
+- 誤検出率は、標準辞書と、そのリポジトリのドメイン辞書を使って測る。ドメイン辞書は `yogolint words --format toml` の下書きから略語・誤字の行を消したもので、200 語までとする。比較のため、標準辞書だけの誤検出率も記録する。
+- tech 層の語は4つのリポジトリから選んだので、辞書づくりに使わないリポジトリを2つ加えた(axum・rodio)。
+- 分類の基準は前節と同じ。ただし略語の一覧を見直し、ret・sig・mult・iters などを略語に加えた(前節までは辞書不足に数えていた)。
+
+| リポジトリ | 分野 | 版(コミット) | `.rs` ファイル | 行 |
+| --- | --- | --- | --- | --- |
+| [axum](https://github.com/tokio-rs/axum) | Web フレームワーク | axum-v0.8.9(c59208c) | 296 | 43,653 |
+| [rodio](https://github.com/RustAudio/rodio) | 音声の再生 | v0.23.0(c93a661) | 108 | 18,785 |
+
+| 誤検出率 | ripgrep | tokio | alacritty | image | axum(辞書づくりに不使用) | rodio(辞書づくりに不使用) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 前節(標準辞書だけ) | 66% | 62% | 78% | 64% | — | — |
+| 標準辞書だけ | 15% | 17% | 23% | 25% | 13% | 16% |
+| **標準辞書＋ドメイン辞書** | **7%** | **11%** | **7%** | **6%** | **9%** | **6%** |
+| ドメイン辞書の語数 | 82 | 147 | 94 | 142 | 32 | 27 |
+| 所要時間 | 0.28 秒 | 0.88 秒 | 0.20 秒 | 0.24 秒 | 0.26 秒 | 0.14 秒 |
+
+標準辞書＋ドメイン辞書で残った誤検出の内訳:
+
+| 原因 | ripgrep | tokio | alacritty | image | axum | rodio |
+| --- | --- | --- | --- | --- | --- | --- |
+| 型名と同じ名前の値(`notify: Notify`) | 97 | 1,193 | 34 | 57 | 144 | 36 |
+| 文脈で意味が変わる禁止語(flag・master・bar・handle) | 37 | 52 | 37 | 12 | 2 | 0 |
+| 副詞・前置詞で始まる getter(in_bounds・and_then) | 26 | 33 | 0 | 8 | 13 | 1 |
+| 数字込みの技術用語が連番に当たる(rgb8・u64) | 15 | 14 | 12 | 87 | 3 | 4 |
+| 意味のある数字に当たる連番、原形化の誤り | 3 | 0 | 9 | 1 | 1 | 0 |
+
+判定:
+
+- **標準辞書＋ドメイン辞書で、6つのリポジトリ全てが基準(誤検出率 20% 以下)を満たした。** 辞書づくりに使わない axum・rodio も 9%・6% で、tech 層を選んだリポジトリに合わせただけの結果ではない。
+- ドメイン辞書は 27〜147 語で、上限の 200 語に届かなかった。
+- 標準辞書だけでは、alacritty(23%)と image(25%)が基準を超える。残りは各分野の用語(端末の pty・ipc、画像の rgba・exif)で、ドメイン辞書に任せる範囲である。
+- 残った誤検出で最も多いのは、型名と同じ名前の値(tokio で 1,193 件)。リポジトリの型名を名詞とみなせば、さらに減る。
+- ドメイン辞書に連結語(filesize など)が入るので、正しい検出が少し減る(ripgrep で 64 件)。下書きから連結語の行も消せば防げる。
+
 ## 未決事項と今後の拡張
 
 最小構成では型情報と対語の整合を扱わない。次の6点を決めれば実装を始められる。
@@ -724,7 +795,7 @@ create と new、init と initialize はどちらを正にするか組織ごと�
 - [x] 正式名を確定する(yogolint に決定)(実装言語は Rust に決定済み)
 - [ ] 型情報が要る検査(真偽値の変数に is / has を求める)を、言語サーバー連携で追加するか
 - [ ] 対語の整合検査(同じクラスに open があって close が無いなど)を入れるか
-- [ ] ドメイン辞書の初版を `yogolint words` の未知語一覧から作る手順を決める
+- [x] ドメイン辞書の初版を `yogolint words` の未知語一覧から作る手順を決める(`yogolint words --format toml` の下書きから略語・誤字の行を消し、品詞と訳語を確かめる。2026年12月1日)
 - [ ] 日本語用語(ja欄)と識別子の対応表を出力し、仕様書の用語集と照合するか
 - [ ] クイックフィックス(置換候補での名前変更)を言語サーバーに加えるか
 

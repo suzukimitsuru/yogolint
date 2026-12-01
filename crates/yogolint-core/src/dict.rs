@@ -1,6 +1,6 @@
 //! 用語辞書(TOML)の読み込みと、照合用の索引。
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
 use regex::Regex;
@@ -17,10 +17,22 @@ pub enum Layer {
     Nouns,
     Abbrev,
     Deny,
+    /// 一般の英単語(ESDB から生成)。他の層に無い語だけを許し、品詞も他の層を優先する
+    English,
+    /// 分野を問わずコードで使う技術用語(stdin・mutex など)。english 層と同じく他の層を優先する
+    Tech,
 }
 
 impl Layer {
-    pub const ALL: [Layer; 5] = [Layer::Domain, Layer::Verbs, Layer::Nouns, Layer::Abbrev, Layer::Deny];
+    pub const ALL: [Layer; 7] = [
+        Layer::Domain,
+        Layer::Verbs,
+        Layer::Nouns,
+        Layer::Abbrev,
+        Layer::Deny,
+        Layer::English,
+        Layer::Tech,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -29,6 +41,8 @@ impl Layer {
             Layer::Nouns => "nouns",
             Layer::Abbrev => "abbrev",
             Layer::Deny => "deny",
+            Layer::English => "english",
+            Layer::Tech => "tech",
         }
     }
 
@@ -44,7 +58,14 @@ impl Layer {
             Layer::Nouns => "general-nouns.toml",
             Layer::Abbrev => "abbrev.toml",
             Layer::Deny => "deny.toml",
+            Layer::English => "english.toml",
+            Layer::Tech => "tech.toml",
         }
+    }
+
+    /// 大量の語を持つ一般の層か(english・tech)。他の層に無い語だけを許す
+    pub fn is_general(self) -> bool {
+        matches!(self, Layer::English | Layer::Tech)
     }
 
     /// 許可層か
@@ -54,11 +75,13 @@ impl Layer {
 }
 
 /// バイナリに埋め込んだ標準辞書(domain 層は持たない)。
-pub const BUILTIN: [(Layer, &str); 4] = [
+pub const BUILTIN: [(Layer, &str); 6] = [
     (Layer::Verbs, include_str!("../dicts/general-verbs.toml")),
     (Layer::Nouns, include_str!("../dicts/general-nouns.toml")),
     (Layer::Abbrev, include_str!("../dicts/abbrev.toml")),
     (Layer::Deny, include_str!("../dicts/deny.toml")),
+    (Layer::English, include_str!("../dicts/english.toml")),
+    (Layer::Tech, include_str!("../dicts/tech.toml")),
 ];
 
 pub fn builtin_text(layer: Layer) -> Option<&'static str> {
@@ -152,6 +175,9 @@ pub struct DictFile {
     pub deny: Vec<DenyEntry>,
     #[serde(default)]
     pub patterns: Vec<PatternEntry>,
+    /// 品詞 → 語の一覧。語と品詞だけを持つ大量の語(english 層)を短く書く
+    #[serde(default)]
+    pub words: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Clone)]
@@ -178,6 +204,16 @@ impl DictFile {
             return Err(DictError {
                 source_name: source_name.to_string(),
                 message: format!("unsupported dictionary version {}", file.version),
+            });
+        }
+        if let Some(pos) = file
+            .words
+            .keys()
+            .find(|pos| !crate::config::PARTS_OF_SPEECH.contains(&pos.as_str()))
+        {
+            return Err(DictError {
+                source_name: source_name.to_string(),
+                message: format!("unknown part of speech in [words]: {pos}"),
             });
         }
         Ok(file)
@@ -250,9 +286,13 @@ impl Dictionary {
 
     pub fn from_files(files: &[DictFile]) -> Result<Dictionary, DictError> {
         let mut dictionary = Dictionary::default();
-        // domain の品詞を先に入れ、他の層は品詞を足すだけにする
+        // domain の品詞を先に入れ、他の層は品詞を足すだけにする。english 層は最後に、他の層に無い語だけを入れる
         let mut ordered: Vec<&DictFile> = files.iter().collect();
-        ordered.sort_by_key(|file| file.layer != Layer::Domain);
+        ordered.sort_by_key(|file| match file.layer {
+            Layer::Domain => 0,
+            Layer::English | Layer::Tech => 2,
+            _ => 1,
+        });
         for file in ordered {
             dictionary.add_file(file)?;
         }
@@ -284,6 +324,17 @@ impl Dictionary {
                     severity: term.severity.unwrap_or(Severity::Warning),
                     layer: file.layer,
                 });
+            }
+        }
+        for (pos, words) in &file.words {
+            let pos = [pos.clone()];
+            for word in words {
+                let word = word.to_ascii_lowercase();
+                // english・tech 層の語は、他の層に同じ語があれば品詞を足さない(他の層の品詞を優先する)
+                let from_other_layer = self.allowed.get(&word).is_some_and(|entry| entry.layer != file.layer);
+                if !file.layer.is_general() || !from_other_layer {
+                    self.add_allowed(&word, &word, &pos, file.layer);
+                }
             }
         }
         for entry in &file.deny {
@@ -342,8 +393,9 @@ mod tests {
 
     #[test]
     fn builtin_dictionaries_parse() {
-        let dictionary = Dictionary::load(&[Layer::Verbs, Layer::Nouns, Layer::Abbrev, Layer::Deny], &[]).unwrap();
+        let dictionary = Dictionary::load(&Layer::ALL, &[]).unwrap();
         assert!(dictionary.is_allowed("get"));
+        assert!(dictionary.is_allowed("haystack"));
         assert_eq!(dictionary.avoid["retrieve"].canonical, "get");
         assert_eq!(dictionary.denied["mgr"].word, "manager");
         assert!(dictionary.digit_words.contains(&"utf8".to_string()));
@@ -359,6 +411,25 @@ mod tests {
         let dictionary = Dictionary::load(&[Layer::Verbs], &[verbs]).unwrap();
         assert!(dictionary.is_allowed("frobnicate"));
         assert!(!dictionary.is_allowed("get"));
+    }
+
+    #[test]
+    fn english_layer_does_not_override_other_layers() {
+        let english = DictFile::parse(
+            "test",
+            "version = 1\nlayer = \"english\"\n[words]\nnoun = [\"order\", \"haystack\"]\nverb = [\"order\"]\n",
+        )
+        .unwrap();
+        let domain = DictFile::parse(
+            "test",
+            "version = 1\nlayer = \"domain\"\n[[terms]]\nword = \"order\"\npos = \"noun\"\n",
+        )
+        .unwrap();
+        let dictionary = Dictionary::from_files(&[english, domain]).unwrap();
+        assert_eq!(dictionary.allowed["order"].pos, ["noun"]);
+        assert_eq!(dictionary.allowed["order"].layer, Layer::Domain);
+        assert_eq!(dictionary.allowed["haystack"].layer, Layer::English);
+        assert!(DictFile::parse("test", "version = 1\nlayer = \"english\"\n[words]\nnouns = [\"x\"]\n").is_err());
     }
 
     #[test]

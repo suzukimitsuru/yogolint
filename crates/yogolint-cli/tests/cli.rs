@@ -118,6 +118,27 @@ fn words_lists_unknown_words_by_count() {
 }
 
 #[test]
+fn words_writes_domain_dictionary_draft() {
+    let directory = project(&[(
+        "src/lib.rs",
+        "struct KingakuTotal;\nfn load(kingaku: u32, shukka: u32) {}\n",
+    )]);
+    let output = yogolint(directory.path(), &["words", "--format", "toml"]);
+    assert_eq!(output.status.code(), Some(0));
+    let draft = stdout(&output);
+    // 下書きはそのまま辞書として読める
+    fs::write(directory.path().join("domain.toml"), &draft).unwrap();
+    fs::write(
+        directory.path().join("yogolint.toml"),
+        "dictionaries = [\"domain.toml\"]\n",
+    )
+    .unwrap();
+    let output = yogolint(directory.path(), &["check"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
+    assert!(!stdout(&output).contains("[unknown-word]"), "{draft}");
+}
+
+#[test]
 fn dicts_export_respects_force() {
     let directory = project(&[]);
     let output = yogolint(directory.path(), &["dicts", "export", "--layer", "verbs,deny"]);

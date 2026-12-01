@@ -306,3 +306,132 @@ word = "argument"
 pos = "noun"
 avoid = ["arg"]
 severity = "info"
+
+# 一般の英単語(english 層)と同じ綴りになる、コードでの略語。english 層で許されないよう、ここで展開を求める。
+# 正規の語を名詞にして、関数名の先頭語以外でも報告する(動詞の同義語は関数名の先頭語でだけ報告するため)
+
+[[terms]]
+word = "result"
+pos = "noun"
+avoid = ["res"]
+severity = "info"
+
+[[terms]]
+word = "capacity"
+pos = "noun"
+avoid = ["cap", "caps"]
+severity = "info"
+
+[[terms]]
+word = "increment"
+pos = "noun"
+avoid = ["inc"]
+severity = "info"
+
+[[terms]]
+word = "match"
+pos = "noun"
+avoid = ["mat"]
+severity = "info"
+
+[[terms]]
+word = "subtraction"
+pos = "noun"
+avoid = ["sub"]
+severity = "info"
+
+[[terms]]
+word = "pattern"
+pos = "noun"
+avoid = ["pat"]
+severity = "info"
+
+[[terms]]
+word = "entry"
+pos = "noun"
+avoid = ["dent"]
+severity = "info"
+
+[[terms]]
+word = "literal"
+pos = ["noun", "adjective"]
+avoid = ["lit"]
+severity = "info"
+
+[[terms]]
+word = "remainder"
+pos = "noun"
+avoid = ["rem"]
+severity = "info"
+
+[[terms]]
+word = "option"
+pos = "noun"
+avoid = ["opt", "opts"]
+severity = "info"
+
+[[terms]]
+word = "binary"
+pos = ["noun", "adjective"]
+avoid = ["bin"]
+severity = "info"
+
+[[terms]]
+word = "implementation"
+pos = "noun"
+avoid = ["imp"]
+severity = "info"
+
+[[terms]]
+word = "definition"
+pos = "noun"
+avoid = ["def"]
+severity = "info"
+
+[[terms]]
+word = "credential"
+pos = "noun"
+avoid = ["cred"]
+severity = "info"
+
+[[terms]]
+word = "variable"
+pos = "noun"
+avoid = ["var"]
+severity = "info"
+
+[[terms]]
+word = "absolute"
+pos = "adjective"
+avoid = ["abs"]
+severity = "info"
+
+[[terms]]
+word = "alternative"
+pos = ["noun", "adjective"]
+avoid = ["alt"]
+severity = "info"
+
+[[terms]]
+word = "execution"
+pos = "noun"
+avoid = ["exec"]
+severity = "info"
+
+[[terms]]
+word = "component"
+pos = "noun"
+avoid = ["comp"]
+severity = "info"
+
+[[terms]]
+word = "decoration"
+pos = "noun"
+avoid = ["decor"]
+severity = "info"
+
+[[terms]]
+word = "exponent"
+pos = "noun"
+avoid = ["expo"]
+severity = "info"
