@@ -1,0 +1,14 @@
+# yogolint 標準辞書: 技術用語(tech 層)。一般の英語辞書に無いが、分野を問わずコードで使う語。
+# 4つのリポジトリ(ripgrep・tokio・alacritty・image)のうち2つ以上に出た未知語から、略語でないものを選んだ。
+# 略語(ret・sig・mult など)は入れない。english 層と同じく、他の層に無い語だけを許す。
+version = 1
+layer = "tech"
+
+[words]
+noun = [
+    "alloc", "cwd", "dfa", "endian", "enum", "eof", "fifo", "fmt", "fn", "fs", "gid", "hashmap", "impl", "int",
+    "millis", "mutex", "nanos", "pid", "px", "rect", "rgb", "roundtrip", "semver", "srgb", "std", "stderr", "stdin",
+    "stdout", "str", "symlink", "uid", "unicode", "unix", "usize", "uv", "vec", "wakeup", "waker", "whitespace",
+]
+verb = ["alloc", "concat", "deregister", "reregister", "roundtrip"]
+adjective = ["async", "const", "dyn", "endian", "multi", "multibyte", "multiline", "mut", "nonblocking", "ok", "peekable"]

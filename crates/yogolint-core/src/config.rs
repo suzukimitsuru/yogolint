@@ -8,7 +8,7 @@ use serde::{Deserialize, Deserializer};
 use crate::{Kind, Layer, Rule, Severity};
 
 /// 品詞の名前(辞書の `pos` と同じ)
-pub const PARTS_OF_SPEECH: [&str; 8] = [
+pub const PARTS_OF_SPEECH: [&str; 10] = [
     "verb",
     "prefix",
     "noun",
@@ -17,6 +17,8 @@ pub const PARTS_OF_SPEECH: [&str; 8] = [
     "preposition",
     "determiner",
     "conjunction",
+    "pronoun",
+    "interjection",
 ];
 
 #[derive(Debug, Clone, Deserialize)]
@@ -47,7 +49,14 @@ impl Default for Config {
             include: vec![],
             exclude: vec![],
             kinds: vec![Kind::Function, Kind::Type, Kind::Value, Kind::Constant],
-            builtin_dictionaries: vec![Layer::Verbs, Layer::Nouns, Layer::Abbrev, Layer::Deny],
+            builtin_dictionaries: vec![
+                Layer::Verbs,
+                Layer::Nouns,
+                Layer::Abbrev,
+                Layer::Deny,
+                Layer::English,
+                Layer::Tech,
+            ],
             dictionaries: vec![],
             rules: Rules::default(),
             allow_compound_words: false,

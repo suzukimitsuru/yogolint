@@ -251,8 +251,14 @@ impl Linter {
             return Verdict::Allowed { pos };
         }
         // 語そのものが許可層にあれば、原形化した形で禁止語・避ける同義語を引かない
-        // (string → str、args → arg のような誤った原形を避ける)
-        let lookups = if self.dictionary.allowed.contains_key(text) {
+        // (string → str、args → arg のような誤った原形を避ける)。english 層は一般の英単語を
+        // 全て持つので数えない(managers を manager の複数形として禁止語で引く)
+        let in_curated_layer = self
+            .dictionary
+            .allowed
+            .get(text)
+            .is_some_and(|allowed| !allowed.layer.is_general());
+        let lookups = if in_curated_layer {
             &candidates[..1]
         } else {
             &candidates[..]
@@ -309,10 +315,14 @@ impl Linter {
         }
 
         // 4. 連結語
+        // english 層の短い語(er・sh・uni など)は部品にしない(matcher を match / er に分けない)
         let is_word = |part: &str| {
-            base_forms(part, &self.dictionary)
-                .iter()
-                .any(|candidate| self.dictionary.allowed.contains_key(candidate))
+            base_forms(part, &self.dictionary).iter().any(|candidate| {
+                self.dictionary
+                    .allowed
+                    .get(candidate)
+                    .is_some_and(|allowed| !allowed.layer.is_general() || candidate.len() >= 4)
+            })
         };
         if let Some(parts) = decompose_compound(text, is_word) {
             if self.config.allow_compound_words {
@@ -405,6 +415,8 @@ fn pos_labels(pos: &[String]) -> String {
             "preposition" => "前置詞",
             "determiner" => "限定詞",
             "conjunction" => "接続詞",
+            "pronoun" => "代名詞",
+            "interjection" => "間投詞",
             other => other,
         })
         .collect::<Vec<_>>()
@@ -507,7 +519,8 @@ fn check_noun_verb_order(
     ))
 }
 
-/// 原形の候補。語そのもの、forms に登録した原形、規則変化(-s / -es / -ies / -ed / -ing)を外した形の順。
+/// 原形の候補。語そのもの、forms に登録した原形、規則変化(-s / -es / -ies / -ed / -ing)と
+/// 動作主の名詞(-er / -ers。matcher → match、parser → parse)を外した形の順。
 pub fn base_forms(text: &str, dictionary: &Dictionary) -> Vec<String> {
     let mut candidates = vec![text.to_string()];
     let mut push = |candidate: String| {
@@ -529,8 +542,10 @@ pub fn base_forms(text: &str, dictionary: &Dictionary) -> Vec<String> {
     {
         push(stem.to_string());
     }
-    for suffix in ["ed", "ing"] {
-        if let Some(stem) = text.strip_suffix(suffix) {
+    for suffix in ["ed", "ing", "er", "ers"] {
+        // -er は語幹が4文字以上のときだけ(user → us、iter → it としない)
+        let min_stem = if suffix.starts_with("er") { 4 } else { 1 };
+        if let Some(stem) = text.strip_suffix(suffix).filter(|stem| stem.len() >= min_stem) {
             push(stem.to_string());
             push(format!("{stem}e"));
             // stopped → stop
@@ -862,6 +877,30 @@ allow = ["noun"]
                 .map(|finding| finding.1)
                 .collect::<Vec<_>>(),
             [Rule::FunctionNounVerbOrder]
+        );
+    }
+
+    #[test]
+    fn english_layer_words_and_agent_nouns() {
+        // 一般の英単語は未知語にしない。動作主の名詞(-er)は動詞から引く
+        assert_eq!(
+            check("struct HaystackMatcher;\nfn load(parsers: u8, runner: u8) {}"),
+            vec![]
+        );
+        // 略語は英単語の一部から引かない(iter → it としない)
+        assert_eq!(
+            check("struct OrderIter;"),
+            vec![("iter".into(), Rule::UnknownWord, Severity::Warning)]
+        );
+        // english 層の短い語で連結語に分けない
+        assert_eq!(
+            check("struct Sherlock;"),
+            vec![("sherlock".into(), Rule::UnknownWord, Severity::Warning)]
+        );
+        // english 層にある語でも、複数形から禁止語を引く
+        assert_eq!(
+            check("struct OrderManagers;"),
+            vec![("managers".into(), Rule::DeniedWord, Severity::Warning)]
         );
     }
 

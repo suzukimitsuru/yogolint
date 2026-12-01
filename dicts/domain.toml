@@ -186,3 +186,15 @@ word = "snake"
 pos = "noun"
 ja = "スネークケース"
 definition = "snake_case"
+
+[[terms]]
+word = "english"
+pos = ["noun", "adjective"]
+ja = "英語"
+definition = "標準辞書の english 層(一般の英単語)"
+
+[[terms]]
+word = "builtin"
+pos = "adjective"
+ja = "埋め込みの"
+definition = "バイナリに埋め込んだ標準辞書"
