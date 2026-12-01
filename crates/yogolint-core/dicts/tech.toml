@@ -1,6 +1,9 @@
 # yogolint 標準辞書: 技術用語(tech 層)。一般の英語辞書に無いが、分野を問わずコードで使う語。
 # 4つのリポジトリ(ripgrep・tokio・alacritty・image)のうち2つ以上に出た未知語から、略語でないものを選んだ。
 # 略語(ret・sig・mult など)は入れない。english 層と同じく、他の層に無い語だけを許す。
+#
+# 数字込みの語(Rust の数値型、色の形式、規格名、CPU の命令セット)も持つ。識別子の数字が全てこれらの語の
+# 一部なら、連番の禁止パターンに当てない(StaticAtomicU64、rgb8)。
 version = 1
 layer = "tech"
 
@@ -9,6 +12,15 @@ noun = [
     "alloc", "cwd", "dfa", "endian", "enum", "eof", "fifo", "fmt", "fn", "fs", "gid", "hashmap", "impl", "int",
     "millis", "mutex", "nanos", "pid", "px", "rect", "rgb", "roundtrip", "semver", "srgb", "std", "stderr", "stdin",
     "stdout", "str", "symlink", "uid", "unicode", "unix", "usize", "uv", "vec", "wakeup", "waker", "whitespace",
+    # Rust の数値型
+    "u8", "u16", "u32", "u64", "u128", "i8", "i16", "i32", "i64", "i128", "f32", "f64",
+    # 文字の符号化・ハッシュ
+    "base64", "utf16", "utf32", "sha1", "sha256",
+    # 色・画素の形式と規格
+    "rgb8", "rgb16", "rgb24", "rgb32", "rgba8", "rgba16", "rgba32", "luma8", "luma16", "la8", "la16", "l8", "l16",
+    "bt601", "bt709", "bt2020", "smpte240", "rle4", "rle8",
+    # CPU の命令セット・正規表現エンジン・グラフィックスの API・端末の制御
+    "sse2", "ssse3", "sse41", "sse42", "avx2", "avx512", "x86", "pcre2", "gles2", "glsl3", "osc52",
 ]
 verb = ["alloc", "concat", "deregister", "reregister", "roundtrip"]
 adjective = ["async", "const", "dyn", "endian", "multi", "multibyte", "multiline", "mut", "nonblocking", "ok", "peekable"]

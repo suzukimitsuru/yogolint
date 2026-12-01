@@ -98,6 +98,7 @@ pos = "noun"
 reason = "何が真なのか語らない"
 suggest = "isXxx, hasXxx"
 severity = "warning"
+context-word = true    # CLI・OS のフラグでは正しい用語。設定の context-words に書いたときだけ禁止する
 
 [[deny]]
 word = "do"

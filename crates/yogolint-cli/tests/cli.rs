@@ -118,6 +118,25 @@ fn words_lists_unknown_words_by_count() {
 }
 
 #[test]
+fn context_words_must_be_context_denied_words() {
+    let directory = project(&[
+        ("src/lib.rs", "fn load(flag: u8) {}\n"),
+        ("yogolint.toml", "[rules.denied-word]\ncontext-words = [\"flag\"]\n"),
+    ]);
+    let output = yogolint(directory.path(), &["check"]);
+    assert!(stdout(&output).contains("[denied-word]"), "{}", stdout(&output));
+
+    fs::write(
+        directory.path().join("yogolint.toml"),
+        "[rules.denied-word]\ncontext-words = [\"data\"]\n",
+    )
+    .unwrap();
+    let output = yogolint(directory.path(), &["check"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("context-words"));
+}
+
+#[test]
 fn words_writes_domain_dictionary_draft() {
     let directory = project(&[(
         "src/lib.rs",

@@ -1,9 +1,9 @@
 //! 照合: 1語ごとに 禁止 → 避ける同義語 → 許可層 → 連結語 → 未知語 の順に判定する。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::dict::{Dictionary, Position};
-use crate::extract::{Definition, Extractor};
+use crate::extract::{Definition, Extraction, Extractor};
 use crate::split::{Word, decompose_compound, split_identifier, trim_identifier};
 use crate::{Config, Finding, Kind, Language, Location, Rule, Severity};
 
@@ -15,6 +15,8 @@ pub struct Linter {
     config: Config,
     dictionary: Dictionary,
     extractors: HashMap<Language, Extractor>,
+    /// リポジトリの型名の最後の語([`Linter::add_type_names`] で集める)
+    type_words: HashSet<String>,
 }
 
 /// 1語の照合結果
@@ -36,6 +38,7 @@ impl Linter {
             config,
             dictionary,
             extractors: HashMap::new(),
+            type_words: HashSet::new(),
         }
     }
 
@@ -48,12 +51,39 @@ impl Linter {
     }
 
     /// ソース1つを検査する。重大度 none の報告も含めて返す(呼び出し側で除く)。
+    /// 型名はこのソースの分だけを使う。リポジトリ全体の型名を使うには、先に全てのソースを
+    /// [`Linter::extract`] して [`Linter::add_type_names`] し、[`Linter::check_extraction`] で検査する。
     pub fn check_source(&mut self, language: Language, source: &str) -> Result<Vec<Finding>, String> {
+        let extraction = self.extract(language, source)?;
+        self.add_type_names(&extraction);
+        Ok(self.check_extraction(language, source, &extraction))
+    }
+
+    /// ソース1つから定義名を抽出する。
+    pub fn extract(&mut self, language: Language, source: &str) -> Result<Extraction, String> {
         let extractor = match self.extractors.entry(language) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::hash_map::Entry::Vacant(entry) => entry.insert(Extractor::new(language)?),
         };
-        let extraction = extractor.extract(source);
+        Ok(extractor.extract(source))
+    }
+
+    /// 型名の最後の語を集める。値・定数の名前がこの語で終われば、その分野の名詞として使っているとみなす
+    /// (`notify: Notify`、`ready: Ready`)。
+    pub fn add_type_names(&mut self, extraction: &Extraction) {
+        for definition in extraction
+            .definitions
+            .iter()
+            .filter(|definition| definition.kind == Kind::Type)
+        {
+            if let Some(last) = split_identifier(&definition.name, &self.dictionary.digit_words).pop() {
+                self.type_words.insert(last.text);
+            }
+        }
+    }
+
+    /// 抽出済みの定義を検査する。
+    pub fn check_extraction(&self, language: Language, source: &str, extraction: &Extraction) -> Vec<Finding> {
         let line_starts = line_starts(source);
         let disabled = disabled_lines(source, language.line_comment());
         let mut findings = Vec::new();
@@ -97,7 +127,7 @@ impl Linter {
                 });
             }
         }
-        Ok(findings)
+        findings
     }
 
     /// 規則の重大度(設定か、規則の既定)。辞書の項目ごとに重大度を持つ規則には使わない
@@ -150,8 +180,12 @@ impl Linter {
             return vec![];
         }
 
-        // 禁止パターンは識別子全体に照合する
-        if !self.dictionary.digit_words.contains(&trimmed)
+        let words = split_identifier(identifier, &self.dictionary.digit_words);
+        // 禁止パターンは識別子全体に照合する。数字が全て辞書の語(rgb8・u64 など)の一部なら照合しない
+        // (StaticAtomicU64 を連番とみなさない)
+        let digits = |text: &str| text.bytes().filter(u8::is_ascii_digit).count();
+        let all_digits_in_words = digits(&trimmed) == words.iter().map(|word| digits(&word.text)).sum::<usize>();
+        if !all_digits_in_words
             && let Some(pattern) = self.dictionary.patterns.iter().find(|pattern| {
                 (pattern.kinds.is_empty() || pattern.kinds.contains(&kind)) && pattern.regex.is_match(&trimmed)
             })
@@ -165,7 +199,6 @@ impl Linter {
             return vec![whole(Rule::DeniedPattern, severity, reason, suggestions)];
         }
 
-        let words = split_identifier(identifier, &self.dictionary.digit_words);
         let last = words.len().saturating_sub(1);
         let position_of = |index: usize| WordPosition {
             first: index == 0,
@@ -273,7 +306,10 @@ impl Linter {
                     Position::Last => position.last,
                 };
                 let kind_ok = denied.kinds.is_empty() || denied.kinds.contains(&kind);
-                if position_ok && kind_ok {
+                // 文脈で意味が変わる禁止語は、設定の context-words に書いたときだけ禁止する
+                let context_ok =
+                    !denied.context_word || self.config.rules.denied_word.context_words.contains(&denied.word);
+                if position_ok && kind_ok && context_ok {
                     let reason = denied.reason.clone().unwrap_or_else(|| "禁止語".into());
                     let message = if denied.word == *candidate {
                         format!("{text}: {reason}")
@@ -381,6 +417,14 @@ impl Linter {
         };
         let severity = self.severity(rule);
         if pos.iter().any(|p| allowed.contains(p)) {
+            return None;
+        }
+        // 値・定数の名前の末尾が型名の最後の語なら、その分野の名詞として使っている(notify: Notify)
+        let type_word = matches!(kind, Kind::Value | Kind::Constant)
+            && base_forms(&word.text, &self.dictionary)
+                .iter()
+                .any(|candidate| self.type_words.contains(candidate));
+        if type_word {
             return None;
         }
         Some(WordFinding::new(
@@ -713,9 +757,18 @@ forms = ["orders"]
 
     #[test]
     fn part_of_speech_rules() {
+        // Rust では関数名の先頭語の品詞を問わない(getter の in_bounds、コンビネータの and_then)
+        assert_eq!(check("fn only_price() {}\nfn in_bounds() {}\nfn and_then() {}"), vec![]);
+        let strict =
+            Config::from_toml("[rules.function-first-word-part-of-speech]\nallow = [\"verb\", \"prefix\"]").unwrap();
         assert_eq!(
-            check("fn only_price() {}"),
-            vec![("only".into(), Rule::FunctionFirstWordPartOfSpeech, Severity::Warning)]
+            linter(strict)
+                .check_source(Language::Rust, "fn only_price() {}")
+                .unwrap()
+                .into_iter()
+                .map(|finding| (finding.word, finding.rule))
+                .collect::<Vec<_>>(),
+            [("only".to_string(), Rule::FunctionFirstWordPartOfSpeech)]
         );
         assert_eq!(
             check("struct OrderEmpty;"),
@@ -901,6 +954,63 @@ allow = ["noun"]
         assert_eq!(
             check("struct OrderManagers;"),
             vec![("managers".into(), Rule::DeniedWord, Severity::Warning)]
+        );
+    }
+
+    #[test]
+    fn values_named_after_types_are_nouns() {
+        // ready は形容詞だが、型 Ready の値の名前なら名詞として使っている(型名そのものは今までどおり報告する)
+        assert_eq!(
+            check("struct Ready;\nfn load(ready: Ready, order_ready: u8, valid: u8) {}"),
+            vec![
+                ("ready".into(), Rule::TypeLastWordPartOfSpeech, Severity::Info),
+                ("valid".into(), Rule::ValueLastWordPartOfSpeech, Severity::Info)
+            ]
+        );
+        // 型名そのものの末尾語は今までどおり検査する
+        assert_eq!(
+            check("struct OrderEmpty;\nfn load(empty: u8) {}"),
+            vec![("empty".into(), Rule::TypeLastWordPartOfSpeech, Severity::Info)]
+        );
+        // 型名は、先に集めた他のソースの分も使う
+        let mut linter = linter(Config::default());
+        let types = linter.extract(Language::Rust, "struct Ready;").unwrap();
+        linter.add_type_names(&types);
+        let source = "fn load(ready: u8) {}";
+        let extraction = linter.extract(Language::Rust, source).unwrap();
+        assert!(linter.check_extraction(Language::Rust, source, &extraction).is_empty());
+    }
+
+    #[test]
+    fn digit_technical_terms_are_not_sequence_numbers() {
+        assert_eq!(
+            check("struct StaticAtomicU64;\nfn load(rgb8: u8, value_f32: f32, base64_text: u8) {}"),
+            vec![]
+        );
+        // 辞書の語に含まれない数字は今までどおり連番とみなす
+        assert_eq!(
+            check("fn load(order2: u8) {}"),
+            vec![("order2".into(), Rule::DeniedPattern, Severity::Error)]
+        );
+    }
+
+    #[test]
+    fn context_words_are_denied_only_when_configured() {
+        // flag は文脈で意味が変わる禁止語なので、既定では禁止しない(CLI・OS のフラグ)
+        assert_eq!(check("fn load(flag: u8, flags: u8) {}"), vec![]);
+        let config = Config::from_toml("[rules.denied-word]\ncontext-words = [\"flag\"]").unwrap();
+        let findings: Vec<(String, Rule)> = linter(config)
+            .check_source(Language::Rust, "fn load(flag: u8, flags: u8) {}")
+            .unwrap()
+            .into_iter()
+            .map(|finding| (finding.word, finding.rule))
+            .collect();
+        assert_eq!(
+            findings,
+            [
+                ("flag".to_string(), Rule::DeniedWord),
+                ("flags".to_string(), Rule::DeniedWord)
+            ]
         );
     }
 

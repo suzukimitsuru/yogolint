@@ -164,6 +164,7 @@ impl Workspace {
             user_files.push(DictFile::parse(&path.display().to_string(), &text)?);
         }
         let dictionary = Dictionary::load(&config.builtin_dictionaries, &user_files)?;
+        config.validate(&dictionary).map_err(anyhow::Error::msg)?;
         Ok(Workspace {
             base_dir,
             config,
@@ -189,7 +190,8 @@ impl Workspace {
         };
         let sources = files::collect(&roots, &self.base_dir, &self.config, &languages)?;
         let mut linter = Linter::new(self.config.clone(), self.dictionary.clone());
-        let mut findings = Vec::new();
+        // 1回目: 全てのファイルから定義名を抽出し、型名を集める(値の名前が型名で終われば名詞とみなすため)
+        let mut extracted = Vec::new();
         for SourceFile { path, language } in &sources {
             let source = match fs::read_to_string(path) {
                 Ok(source) => source,
@@ -198,9 +200,16 @@ impl Workspace {
                     continue;
                 }
             };
-            let file_findings = linter.check_source(*language, &source).map_err(anyhow::Error::msg)?;
+            let extraction = linter.extract(*language, &source).map_err(anyhow::Error::msg)?;
+            linter.add_type_names(&extraction);
+            extracted.push((path, *language, source, extraction));
+        }
+        // 2回目: 検査する
+        let mut findings = Vec::new();
+        for (path, language, source, extraction) in &extracted {
+            let file_findings = linter.check_extraction(*language, source, extraction);
             findings.extend(file_findings.into_iter().map(|finding| FileFinding {
-                path: path.clone(),
+                path: (*path).clone(),
                 finding,
             }));
         }

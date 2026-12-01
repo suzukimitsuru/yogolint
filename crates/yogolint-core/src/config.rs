@@ -73,6 +73,24 @@ impl Config {
     pub fn from_toml(text: &str) -> Result<Config, toml::de::Error> {
         toml::from_str(text)
     }
+
+    /// 辞書と突き合わせて確かめる。`context-words` の語は、辞書で `context-word = true` の禁止語であること
+    pub fn validate(&self, dictionary: &crate::Dictionary) -> Result<(), String> {
+        for word in &self.rules.denied_word.context_words {
+            let is_context_word = dictionary
+                .denied
+                .get(word)
+                .is_some_and(|denied| denied.context_word && denied.word == *word);
+            if !is_context_word {
+                let known: Vec<&str> = dictionary.context_words();
+                return Err(format!(
+                    "[rules.denied-word] の context-words の {word} は、文脈で意味が変わる禁止語ではない(辞書で context-word = true の語: {})",
+                    known.join(", ")
+                ));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// `[rules]`: 規則ごとの設定。省いた規則は既定の重大度で報告する。
@@ -84,7 +102,7 @@ impl Config {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", default, deny_unknown_fields)]
 pub struct Rules {
-    pub denied_word: Option<Severity>,
+    pub denied_word: DeniedWordRule,
     pub denied_pattern: Option<Severity>,
     pub avoided_word: Option<Severity>,
     pub unknown_word: Option<Severity>,
@@ -103,7 +121,7 @@ impl Rules {
     /// 設定で指定した重大度。指定が無ければ None
     pub fn configured(&self, rule: Rule) -> Option<Severity> {
         match rule {
-            Rule::DeniedWord => self.denied_word,
+            Rule::DeniedWord => self.denied_word.severity,
             Rule::DeniedPattern => self.denied_pattern,
             Rule::AvoidedWord => self.avoided_word,
             Rule::UnknownWord => self.unknown_word,
@@ -136,6 +154,56 @@ impl Rules {
             _ => return None,
         };
         setting.allow.as_deref()
+    }
+}
+
+/// 禁止語の規則の設定。`"warning"` のような重大度か、
+/// `{ severity = "warning", context-words = ["flag"] }` の表で書く。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DeniedWordRule {
+    pub severity: Option<Severity>,
+    /// 文脈で意味が変わる禁止語(辞書で `context-word = true` の語)のうち、このリポジトリで禁止する語
+    pub context_words: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+struct DeniedWordTable {
+    severity: Option<Severity>,
+    #[serde(default)]
+    context_words: Vec<String>,
+}
+
+impl<'de> Deserialize<'de> for DeniedWordRule {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct RuleVisitor;
+        impl<'de> Visitor<'de> for RuleVisitor {
+            type Value = DeniedWordRule;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+                formatter.write_str("重大度(\"warning\" など)か、severity・context-words を持つ表")
+            }
+
+            fn visit_str<E: de::Error>(self, value: &str) -> Result<DeniedWordRule, E> {
+                Ok(DeniedWordRule {
+                    severity: Some(Severity::deserialize(value.into_deserializer())?),
+                    context_words: vec![],
+                })
+            }
+
+            fn visit_map<M: MapAccess<'de>>(self, map: M) -> Result<DeniedWordRule, M::Error> {
+                let table = DeniedWordTable::deserialize(de::value::MapAccessDeserializer::new(map))?;
+                Ok(DeniedWordRule {
+                    severity: table.severity,
+                    context_words: table
+                        .context_words
+                        .iter()
+                        .map(|word| word.to_ascii_lowercase())
+                        .collect(),
+                })
+            }
+        }
+        deserializer.deserialize_any(RuleVisitor)
     }
 }
 
@@ -255,6 +323,7 @@ allow = ["noun"]
         assert_eq!(rules.allowed_parts_of_speech(Rule::TypeLastWordPartOfSpeech), None);
         // 辞書で決まる規則は、指定が無ければ辞書の項目の重大度
         assert_eq!(rules.severity(Rule::DeniedWord, Severity::Error), Severity::Error);
+        assert!(rules.denied_word.context_words.is_empty());
     }
 
     #[test]
@@ -265,6 +334,20 @@ allow = ["noun"]
         assert!(Config::from_toml("[rules.value-last-word-part-of-speech]\nallowed = [\"noun\"]").is_err());
         // allow を持てるのは品詞の規則だけ
         assert!(Config::from_toml("[rules.unknown-word]\nseverity = \"info\"").is_err());
+    }
+
+    #[test]
+    fn denied_word_context_words() {
+        let config =
+            Config::from_toml("[rules.denied-word]\nseverity = \"error\"\ncontext-words = [\"Flag\"]").unwrap();
+        assert_eq!(config.rules.denied_word.context_words, ["flag"]);
+        assert_eq!(config.rules.severity(Rule::DeniedWord, Severity::Info), Severity::Error);
+        assert!(Config::from_toml("[rules.denied-word]\ncontext-word = [\"flag\"]").is_err());
+        // 辞書で context-word = true の語だけを書ける
+        let dictionary = crate::Dictionary::load(&Layer::ALL, &[]).unwrap();
+        assert!(config.validate(&dictionary).is_ok());
+        let wrong = Config::from_toml("[rules.denied-word]\ncontext-words = [\"data\"]").unwrap();
+        assert!(wrong.validate(&dictionary).unwrap_err().contains("data"));
     }
 
     #[test]
