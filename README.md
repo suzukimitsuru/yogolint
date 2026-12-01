@@ -4,12 +4,15 @@
 
 命名規則 lint が書式(camelCase など)を保証した後段で、**定義名を構成する単語が用語辞書にあるか**だけを検査する。設計は [docs/yogolint_minimam_spec.md](docs/yogolint_minimam_spec.md) を参照。
 
-現在は第1段階(Rust のコードのみ、CLI の `check`・`words`・`dicts export`)。
+yogolint checks whether the words in definition names (functions, types, values, constants) are in term dictionaries: denied words, synonyms to avoid, unknown words, and part-of-speech positions. It runs after a naming-convention linter and looks only at vocabulary.
+
+0.1.0 は第1段階の版(Rust のコードのみ、CLI の `check`・`words`・`dicts export`)。分野の違う6つの Rust リポジトリで、標準辞書＋ドメイン辞書での誤検出率は 0.2〜2% だった。変更履歴は [CHANGELOG.md](CHANGELOG.md)。
 
 ## 使い方
 
 ```sh
-cargo install --path crates/yogolint-cli
+cargo install yogolint                     # crates.io から(Rust 1.90 以上)
+cargo install --path crates/yogolint-cli   # このリポジトリから
 
 yogolint check [paths]            # 検査する(--format text|json、--max-warnings N)
 yogolint words [paths]            # 未知語を出現回数の多い順に一覧する(--format toml でドメイン辞書の下書き)
