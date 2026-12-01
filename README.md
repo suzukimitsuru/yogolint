@@ -64,17 +64,18 @@ ignore-paths = []
 unknown-word = "warning"
 function-noun-verb-order = "warning"
 
-# 品詞の規則は表にして、重大度と認める品詞(allow)を書ける。省いた項目は言語の慣習に従う(下は Rust の既定値)
+# 品詞の規則は表にして、重大度と認める品詞(allow)を書ける。省いた項目は言語の慣習に従う
+# Rust の既定値は、関数名の先頭語が全ての品詞、値の名前の末尾語が名詞と前置詞。動詞で始まる名前だけにするなら:
 [rules.function-first-word-part-of-speech]
 severity = "warning"
-allow = ["verb", "prefix", "noun", "adjective"]
+allow = ["verb", "prefix"]
 
 [rules.value-last-word-part-of-speech]
 severity = "info"
 allow = ["noun", "preposition"]   # started_at、引数の from / to
 ```
 
-品詞は verb / prefix / noun / adjective / adverb / preposition / determiner / conjunction のいずれか。
+品詞は verb / prefix / noun / adjective / adverb / preposition / determiner / conjunction / pronoun / interjection のいずれか。値・定数の名前がリポジトリの型名の最後の語で終われば、名詞とみなす(型 `Notify` の値 `notify`)。
 
 行単位の抑止: `// yogolint-disable-next-line mgr`(語を省くと、次の行の全ての報告を抑止する)。
 

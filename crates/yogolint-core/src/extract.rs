@@ -121,14 +121,15 @@ impl Language {
     /// 命名の慣習
     pub fn naming(self) -> NamingConvention {
         match self {
-            // getter は get_ を付けずにフィールド名を使い(Rust API Guidelines の C-GETTER)、
-            // コンストラクタは new や empty のように名詞・形容詞で書く。
+            // getter は get_ を付けずにフィールド名を使い(Rust API Guidelines の C-GETTER)、フィールド名は
+            // どの品詞でも始まりうる(in_bounds、only_matching)。コンストラクタは new や empty、コンビネータは
+            // and_then や or のように書く。そのため関数名の先頭語の品詞は問わない(名詞＋動詞の語順の規則は残す)。
             // 値の名前は前置詞で終わってもよい(started_at、引数の from / to)。
             // 標準ライブラリの用語は、標準辞書の同義語と意味が違うので許す
             // (Drop は remove でなくデストラクタ、Clone は Copy と別、Ordering::Acquire / Release、
             // 原子操作の load / store、io::Seek、fmt::Display)
             Language::Rust => NamingConvention {
-                function_head_pos: &["verb", "prefix", "noun", "adjective"],
+                function_head_pos: &crate::config::PARTS_OF_SPEECH,
                 function_head_words: &["new"],
                 standard_terms: &[
                     ("drop", &["verb"]),

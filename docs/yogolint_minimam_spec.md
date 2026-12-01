@@ -226,18 +226,19 @@ orders
 
 | 規則 | 検査すること | 既定の重大度 | 認める品詞(Rust の既定値) |
 | --- | --- | --- | --- |
-| `function-first-word-part-of-speech` | function種別の**先頭語**の品詞 | warning | verb / prefix / noun / adjective |
+| `function-first-word-part-of-speech` | function種別の**先頭語**の品詞 | warning | 全ての品詞(Rust では検査しない) |
 | `type-last-word-part-of-speech` | type種別の**末尾語**の品詞 | info | noun |
 | `value-last-word-part-of-speech` | value種別の**末尾語**の品詞 | info | noun / preposition |
 | `constant-last-word-part-of-speech` | constant種別の**末尾語**の品詞 | info | noun |
 | `function-noun-verb-order` | function種別の**名詞＋動詞の語順** | warning | — |
 
 - 先頭語は `pos: verb` または述語接頭辞(is / has / can / should / to、Rust の変換慣習の from / as / into / with)にする。
-  - 言語の慣習で広げる。Rust では getter をフィールド名で書き(API Guidelines の C-GETTER)、コンストラクタを `new`・`empty` のように書くので、名詞・形容詞で始まる関数名と、先頭語の `new` を許す。動詞だけに戻すには、`function-first-word-part-of-speech` の `allow` を `["verb", "prefix"]` にする。
+  - 言語の慣習で広げる。Rust では getter をフィールド名で書き(API Guidelines の C-GETTER)、フィールド名はどの品詞でも始まりうる(`in_bounds`、`only_matching`)。コンストラクタは `new`・`empty`、コンビネータは `and_then`・`or` のように書く。そのため Rust では先頭語の品詞を問わない(既定の `allow` は全ての品詞)。名詞＋動詞の語順の規則は残す。動詞で始まる名前だけにするには、`function-first-word-part-of-speech` の `allow` を `["verb", "prefix"]` にする。
 - 末尾語は `pos: noun` にする。value種別は前置詞で終わってもよい(`started_at`、引数の `from` / `to`)。前置詞を許さないなら、`value-last-word-part-of-speech` の `allow` を `["noun"]` にする。
+- value・constant種別の末尾語が、リポジトリの型名の最後の語と同じなら、その分野の名詞として使っているとみなして報告しない(型 `Notify` の値 `notify`、型 `Ready` の値 `ready`)。型名は、検査する全てのファイルから先に集める。型名そのものの末尾語は今までどおり検査する。
 - 名詞＋動詞の語順: 先頭語が名詞(動詞・述語接頭辞を兼ねない語)で、2語目以降に動詞(名詞を兼ねない語)があれば報告し、動詞を先頭へ移した名前を置換候補に出す(`user_delete` → `delete_user`)。名詞で始まる関数名を許した代わりに、日本語の語順(ユーザー削除)をそのまま英語にした名前を捕まえる。`to` の後ろの動詞は不定詞(`worker_to_notify`)なので数えない。
 - テスト関数(Rust では `#[test]`・`#[tokio::test]` などの属性が付いた関数)は、名前を文で書くので5規則とも検査しない。語彙の検査はする。
-- 品詞は verb / prefix / noun / adjective / adverb / preposition / determiner / conjunction のいずれか。知らない品詞名は設定の誤り(終了コード 2)とする。
+- 品詞は verb / prefix / noun / adjective / adverb / preposition / determiner / conjunction / pronoun / interjection のいずれか。知らない品詞名は設定の誤り(終了コード 2)とする。
 - 英字以外を含む識別子は規則 `non-ascii-identifier`(info)、構文エラー内の定義の件数は規則 `syntax-error`(info)で報告する。
 
 規則名は「何を報告するか」を kebab-case の名詞で表す。品詞は part-of-speech と略さずに書く(pos は標準辞書で position の略として避ける語にしているため)。
@@ -523,7 +524,7 @@ create と new、init と initialize はどちらを正にするか組織ごと�
 | 関数名の先頭に置ける語 | 動詞と is / has / can / should | to(付録Aの表どおり)と from / as / into / with を述語接頭辞(`pos = "prefix"`)として verbs 層に加えた | Rust の変換関数の命名慣習(from_str、as_bytes、into_iter、with_capacity) |
 | 禁止語と domain 層 | 「禁止は常に許可より優先」と、付録Bの「domain層に master を登録する」が食い違う | 禁止を優先する。付録Bの注意書きを `ignore-words` か deny 辞書の行を外す運用に改めた | 照合規則の原則を優先した |
 | 規則の追加 | deny / avoid / unknown / compound / position | `short`(minWordLength 未満の語、warning)、`non-ascii`(英字以外を含む識別子、info)、`syntax`(構文エラー内の定義の件数、info)を加えた。のちに `short-word`・`non-ascii-identifier`・`syntax-error` に改名した | 付録Bの(1文字)と、決定事項の「英字以外の識別子」「構文エラー」を報告する規則名が無かったため |
-| 禁止パターンの照合対象 | 語ごとの判定に含む | 識別子全体(前後の `_` を除き小文字にしたもの)に照合する。辞書に数字込みで登録した語(utf8 など)だけの識別子は除く | 数字は分割で捨てられ、語単位では data1 のような連番を検出できないため |
+| 禁止パターンの照合対象 | 語ごとの判定に含む | 識別子全体(前後の `_` を除き小文字にしたもの)に照合する。識別子の数字が全て辞書に数字込みで登録した語(utf8・u64・rgb8 など)の一部なら照合しない(`StaticAtomicU64`) | 数字は分割で捨てられ、語単位では data1 のような連番を検出できないため |
 | 標準の verbs 辞書 | 付録Aの44語 | 対語(unlock・hide・detach・unregister・unsubscribe・pop・receive・revert)を加えた。名詞としても使う語(start・stop・format・set など)は `pos = ["verb", "noun"]` とした | 対語が未知語になり、値の名前の末尾で品詞位置の誤検出が出るため |
 | 辞書の品詞 | `pos` は1つ | 文字列か配列のどちらでもよい | 動詞と名詞を兼ねる語のため |
 | 連結語の分解 | 語数が最小 | 語数が同じなら語長の二乗和が大きい分け方を採る | savefileas が save / fil / eas に分かれるのを防ぐ |
@@ -537,6 +538,9 @@ create と new、init と initialize はどちらを正にするか組織ごと�
 | 一般の英単語 | 標準辞書は verbs・nouns・abbrev・deny の4層 | ESDB から生成した english 層と、技術用語の tech 層を加えた。辞書に `[words]` の表(品詞ごとの語の一覧)を書けるようにした | 誤検出の 98% が辞書不足だったため(2026年12月1日) |
 | 連結語の分解 | 辞書の語の連結として分解する | english・tech 層の4文字未満の語は部品にしない | english 層の er・sh・uni などで matcher を match / er と分けるのを防ぐ |
 | 原形化 | -s / -es / -ies / -ed / -ing | 動作主の名詞 -er / -ers も外す(語幹が4文字以上のとき。matcher → match、parser → parse) | 一般の英語辞書に無い動作主の名詞(matcher・poller・renderer)が多いため |
+| 型名と同じ名前の値 | 値・定数の名前の末尾語は名詞 | リポジトリの型名の最後の語で終わる値・定数の名前は、名詞として使っているとみなす。CLI は全てのファイルを先に抽出して型名を集め、次に検査する | `notify: Notify` のような名前が、残った誤検出の 81% を占めたため(2026年12月2日) |
+| Rust の関数名の先頭語 | 動詞・述語接頭辞・名詞・形容詞 | 品詞を問わない | 副詞・前置詞で始まる getter(`in_bounds`)・コンビネータ(`and_then`)の誤検出のため(2026年12月2日) |
+| 数字込みの技術用語 | — | tech 層に Rust の数値型(u64・f32)、色の形式(rgb8・bt709)、命令セット(avx2)などを加えた | 連番の禁止パターンに当たる誤検出のため(2026年12月2日) |
 | ドメイン辞書の下書き | — | `yogolint words --format toml` でドメイン辞書の下書きを出す | ドメイン辞書を作る手間を減らすため。未決事項の「ドメイン辞書の初版を作る手順」に当たる |
 | 言語の標準の用語 | — | Rust の drop・clone・acquire・release・store・seek・display を、避ける同義語に当たっても許す | 標準辞書の同義語と意味が違うため(誤検出 136 件)。free は Rust 標準の用語でないので、今までどおり報告する(2026年11月27日) |
 | 語順の規則 | — | 規則 `function-noun-verb-order` を加えた(関数名が名詞で始まり、後ろに動詞がある) | 名詞で始まる関数名を許すと、`user_delete` のような日本語の語順の名前を見逃すため(2026年11月27日に決定。今後の検討で変わりうる) |
@@ -786,6 +790,30 @@ create と new、init と initialize はどちらを正にするか組織ごと�
 - ドメイン辞書は 27〜147 語で、上限の 200 語に届かなかった。
 - 標準辞書だけでは、alacritty(23%)と image(25%)が基準を超える。残りは各分野の用語(端末の pty・ipc、画像の rgba・exif)で、ドメイン辞書に任せる範囲である。
 - 残った誤検出で最も多いのは、型名と同じ名前の値(tokio で 1,193 件)。リポジトリの型名を名詞とみなせば、さらに減る。
+
+### 残った誤検出の対策の後の計測
+
+2026年12月2日、型名と同じ名前の値、数字込みの技術用語、Rust の関数名の先頭語の3つを直して、同じ6つのリポジトリで計測し直した。測り方は前節と同じ。分類では、型名と同じ名前とみなすのを値・定数の名前だけにした(規則と揃えた)。
+
+| 誤検出率 | ripgrep | tokio | alacritty | image | axum | rodio |
+| --- | --- | --- | --- | --- | --- | --- |
+| 前節(標準辞書＋ドメイン辞書) | 7% | 11% | 7% | 6% | 9% | 6% |
+| 標準辞書だけ | 11% | 8% | 20% | 22% | 6% | 11% |
+| **標準辞書＋ドメイン辞書** | **2%** | **1%** | **4%** | **2%** | **1%** | **1%** |
+| ドメイン辞書の語数 | 82 | 147 | 93 | 142 | 32 | 27 |
+| 所要時間 | 0.28 秒 | 0.87 秒 | 0.21 秒 | 0.23 秒 | 0.26 秒 | 0.14 秒 |
+
+標準辞書＋ドメイン辞書で残った誤検出(6つで計 293 件):
+
+| 原因 | 件数 | 対応 |
+| --- | --- | --- |
+| 文脈で意味が変わる禁止語(CLI・OS のフラグの flag / flags、端末の master、UI の bar、tokio の Handle) | 140 | 設定で禁止する方法を検討する |
+| 型名と同じ名前の値(他のクレートの型名。tokio の Next など) | 85 | 型名はリポジトリの中の定義だけから集めるため |
+| 数字に意味がある名前が連番に当たる(rotate90、BMP の V5、色の規格 Smpte2084、画素の深さ Rgb4) | 54 | 下の行と同じ課題として残す。分類は目安で、f1・l1 のような連番も一部含む |
+| 意味のある数字が連番に当たる(SelectTab1・regression_106) | 13 | 課題として残す。チケット番号など意味のある番号かを判断できるか、検討してから決める |
+| 原形化で lens → len が avoid に当たる | 1 | — |
+
+所要時間は、全てのファイルを抽出してから検査するようにしても変わらなかった。
 - ドメイン辞書に連結語(filesize など)が入るので、正しい検出が少し減る(ripgrep で 64 件)。下書きから連結語の行も消せば防げる。
 
 ## 未決事項と今後の拡張
