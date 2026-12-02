@@ -1065,6 +1065,32 @@ allow = ["noun"]
     }
 
     #[test]
+    fn crlf_line_endings() {
+        // Windows の改行(CRLF)でも、行・列と抑止コメントが LF と同じに働く
+        let findings = linter(Config::default())
+            .check_source(
+                Language::Rust,
+                "// yogolint-disable-next-line mgr\r\nstruct OrderMgr;\r\n\r\nstruct UserMgr;\r\n",
+            )
+            .unwrap();
+        let reported: Vec<_> = findings
+            .iter()
+            .map(|finding| {
+                (
+                    finding.identifier.as_str(),
+                    finding.location.line,
+                    finding.location.column,
+                )
+            })
+            .collect();
+        assert!(reported.contains(&("UserMgr", 4, 12)), "{reported:?}");
+        assert!(
+            !reported.iter().any(|(identifier, ..)| *identifier == "OrderMgr"),
+            "{reported:?}"
+        );
+    }
+
+    #[test]
     fn builtin_layers_can_be_disabled() {
         let config = Config {
             builtin_dictionaries: vec![Layer::Verbs, Layer::Nouns, Layer::Abbrev],
