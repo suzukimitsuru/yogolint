@@ -1,5 +1,7 @@
 //! yogolint: 定義名を構成する単語が用語辞書にあるかを検査する CLI。
 
+mod baseline;
+mod diff;
 mod files;
 mod output;
 
@@ -13,6 +15,8 @@ use clap::{Parser, Subcommand, ValueEnum};
 use yogolint_core::dict::{DictFile, builtin_text};
 use yogolint_core::{Config, Dictionary, Language, Layer, Linter, Rule, Severity};
 
+use crate::baseline::Baseline;
+use crate::diff::ChangedLines;
 use crate::files::SourceFile;
 use crate::output::{FileFinding, Summary};
 
@@ -40,7 +44,12 @@ enum Command {
         /// 警告がこの件数を超えたら終了コードを 1 にする
         #[arg(long)]
         max_warnings: Option<usize>,
+        /// この参照(ブランチ・コミット)から変えた行の定義だけを報告する。比べる相手は参照と HEAD の分岐点
+        #[arg(long, value_name = "REF")]
+        diff: Option<String>,
     },
+    /// 今ある報告をベースラインに記録する。以後の check は、記録した報告を除いて報告する
+    Baseline,
     /// 未知語を出現回数の多い順に一覧する。`--format toml` でドメイン辞書の下書きを出す
     Words {
         paths: Vec<PathBuf>,
@@ -104,14 +113,23 @@ fn run(cli: Cli) -> Result<ExitCode> {
             paths,
             format,
             max_warnings,
+            diff,
         } => {
             let workspace = Workspace::load(cli.config.as_deref())?;
-            let (findings, file_count) = workspace.check(&paths)?;
-            let findings: Vec<FileFinding> = findings
-                .into_iter()
-                .filter(|finding| finding.finding.severity != Severity::None)
-                .collect();
-            let summary = Summary::new(&findings, file_count);
+            let changed = diff.as_deref().map(ChangedLines::collect).transpose()?;
+            let (findings, files) = workspace.check(&paths)?;
+            let findings = reported(findings);
+            let (findings, baselined, stale_baseline) = match Baseline::read(&workspace.baseline_path())? {
+                Some(baseline) => baseline.apply(&workspace.base_dir, findings, &files),
+                None => (findings, 0, 0),
+            };
+            let findings = match &changed {
+                Some(changed) => changed.filter(findings),
+                None => findings,
+            };
+            let mut summary = Summary::new(&findings, files.len());
+            summary.baselined = baselined;
+            summary.stale_baseline = stale_baseline;
             match format {
                 Format::Text => output::print_text(&findings, &summary),
                 Format::Json => output::print_json(&findings, &summary)?,
@@ -122,6 +140,15 @@ fn run(cli: Cli) -> Result<ExitCode> {
             } else {
                 ExitCode::SUCCESS
             })
+        }
+        Command::Baseline => {
+            let workspace = Workspace::load(cli.config.as_deref())?;
+            let (findings, _) = workspace.check(&[])?;
+            let baseline = Baseline::from_findings(&workspace.base_dir, &reported(findings));
+            let path = workspace.baseline_path();
+            baseline.write(&path)?;
+            eprintln!("{} に {} 件の報告を記録した", path.display(), baseline.len());
+            Ok(ExitCode::SUCCESS)
         }
         Command::Words { paths, format, limit } => {
             let workspace = Workspace::load(cli.config.as_deref())?;
@@ -180,8 +207,18 @@ impl Workspace {
             .collect()
     }
 
-    /// 対象ファイルを全て検査し、(報告, ファイル数) を返す。
-    fn check(&self, paths: &[PathBuf]) -> Result<(Vec<FileFinding>, usize)> {
+    /// ベースラインのファイル(設定の `baseline`。無ければ既定の名前)
+    fn baseline_path(&self) -> PathBuf {
+        let name = self.config.baseline.as_deref().unwrap_or(baseline::DEFAULT_FILE);
+        if self.base_dir == Path::new(".") {
+            PathBuf::from(name)
+        } else {
+            self.base_dir.join(name)
+        }
+    }
+
+    /// 対象ファイルを全て検査し、(報告, 検査したファイル) を返す。
+    fn check(&self, paths: &[PathBuf]) -> Result<(Vec<FileFinding>, Vec<PathBuf>)> {
         let languages = self.languages()?;
         let roots = if paths.is_empty() {
             vec![self.base_dir.clone()]
@@ -213,8 +250,16 @@ impl Workspace {
                 finding,
             }));
         }
-        Ok((findings, sources.len()))
+        Ok((findings, sources.into_iter().map(|source| source.path).collect()))
     }
+}
+
+/// 重大度 none の規則を除いた報告
+fn reported(findings: Vec<FileFinding>) -> Vec<FileFinding> {
+    findings
+        .into_iter()
+        .filter(|finding| finding.finding.severity != Severity::None)
+        .collect()
 }
 
 fn read_config(path: &Path) -> Result<Config> {

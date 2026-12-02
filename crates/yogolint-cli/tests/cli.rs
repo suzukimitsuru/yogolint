@@ -209,3 +209,72 @@ fn exported_dictionary_replaces_builtin_layer() {
         "{text}"
     );
 }
+
+#[test]
+fn baseline_hides_recorded_findings_only() {
+    let directory = project(&[(
+        "src/lib.rs",
+        "struct OrderMgr;\nfn load() { let mgr = 0; }\nfn save() { let mgr = 0; }\n",
+    )]);
+    let output = yogolint(directory.path(), &["baseline"]);
+    assert!(output.status.success());
+    assert!(directory.path().join(".yogolint-baseline.json").is_file());
+    let output = yogolint(directory.path(), &["check", "--max-warnings", "0"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
+    assert_eq!(stdout(&output), "");
+
+    // 行がずれても外れず、同じ組が記録より多く出れば、多い分を報告する
+    fs::write(
+        directory.path().join("src/lib.rs"),
+        "\n\nstruct OrderMgr;\nfn load() { let mgr = 0; }\nfn save() { let mgr = 0; }\nfn copy() { let mgr = 0; }\nstruct UserMgr;\n",
+    )
+    .unwrap();
+    let output = yogolint(directory.path(), &["check", "--format", "json"]);
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let identifiers: Vec<&str> = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|finding| finding["identifier"].as_str().unwrap())
+        .collect();
+    assert_eq!(identifiers, ["mgr", "UserMgr"]);
+    assert_eq!(report["summary"]["baselined"], 3);
+    assert_eq!(report["summary"]["stale_baseline"], 0);
+
+    // 記録した報告が無くなれば、もう無い件数として数える
+    fs::write(directory.path().join("src/lib.rs"), "fn load() {}\n").unwrap();
+    let output = yogolint(directory.path(), &["check", "--format", "json"]);
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["summary"]["stale_baseline"], 3);
+}
+
+fn git(directory: &Path, args: &[&str]) {
+    let status = Command::new("git")
+        .current_dir(directory)
+        .args(["-c", "user.name=yogolint", "-c", "user.email=yogolint@example.invalid"])
+        .args(args)
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {args:?}");
+}
+
+#[test]
+fn diff_reports_changed_lines_only() {
+    let directory = project(&[("src/lib.rs", "struct OrderMgr;\nfn load() {}\n")]);
+    git(directory.path(), &["init", "-q", "-b", "main"]);
+    git(directory.path(), &["add", "."]);
+    git(directory.path(), &["commit", "-q", "-m", "first"]);
+    git(directory.path(), &["switch", "-q", "-c", "topic"]);
+    fs::write(
+        directory.path().join("src/lib.rs"),
+        "struct OrderMgr;\nfn load() {}\nstruct UserMgr;\n",
+    )
+    .unwrap();
+    fs::write(directory.path().join("src/new.rs"), "struct ItemMgr;\n").unwrap();
+    let text = stdout(&yogolint(directory.path(), &["check", "--diff", "main"]));
+    assert!(text.contains("UserMgr") && text.contains("ItemMgr"), "{text}");
+    assert!(!text.contains("OrderMgr"), "{text}");
+
+    let output = yogolint(directory.path(), &["check", "--diff", "no-such-branch"]);
+    assert_eq!(output.status.code(), Some(2));
+}

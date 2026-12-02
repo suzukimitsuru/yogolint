@@ -2,6 +2,12 @@
 
 版の付け方は [Semantic Versioning](https://semver.org/lang/ja/) に従う。0.x の間は、設定・辞書の書き方や規則名が版ごとに変わりうる。
 
+## 未公開
+
+- `yogolint baseline` を足した。今ある報告をベースラインに記録し、以後の `check` で除く。記録は「ファイル・識別子・規則・語」の組なので、行がずれても外れない
+- `check --diff <ref>` を足した。参照と HEAD の分岐点から変えた行の定義だけを報告する
+- JSON の要約に `baselined`(ベースラインで除いた件数)と `stale_baseline`(記録にあるがもう報告されない件数)を足した
+
 ## 0.2.0(2026年12月2日)
 
 - Windows に対応した。CI で Windows のテストを行い、実行ファイル(x86_64・aarch64)を配る
