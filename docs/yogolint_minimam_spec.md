@@ -261,7 +261,7 @@ orders
 
 - 行単位: `// yogolint-disable-next-line manager`(コメント記法は言語に合わせる)。
 - 設定の `ignore-words`・`ignore-paths`。
-- 既存コード: `yogolint baseline` で現状の違反を記録し、以後は新しい違反だけを報告する。CIでは `--diff origin/main` で変更した定義だけを検査する。
+- 既存コード: `yogolint baseline` で現状の違反を記録し、以後は新しい違反だけを報告する。CIでは `--diff origin/main` で変更した定義だけを検査する(下記「baseline と --diff」)。
 
 ## 設定・CLI・出力
 
@@ -310,10 +310,10 @@ allow = ["noun", "preposition"]
 
 | コマンド | 働き |
 | --- | --- |
-| yogolint check \[paths\] | 検査する。`--format text/json/sarif`、`--diff <ref>` |
+| yogolint check \[paths\] | 検査する。`--format text/json/sarif`、`--max-warnings N`、`--diff <ref>` |
 | yogolint words \[paths\] | 未知語を出現回数の多い順に一覧する。ドメイン辞書づくりの起点。`--format toml` でドメイン辞書の下書きを出す(品詞は名詞と仮置き、訳語は空) |
 | yogolint build-dict | TOML辞書からcspell用 .txt を生成する |
-| yogolint baseline | 現状の違反を記録する |
+| yogolint baseline | 現状の違反をベースラインに記録する |
 | yogolint dicts export | 埋め込みの標準辞書をTOMLファイルに書き出す。--out、--layer、--force |
 
 text出力の例:
@@ -885,6 +885,26 @@ create と new、init と initialize はどちらを正にするか組織ごと�
 - 改行が CRLF のソースでも、行・列と抑止コメントは LF と同じに働く
 - リポジトリの改行は `.gitattributes` で LF にそろえる。Windows で取り出しても、埋め込みの辞書とテストの期待値が変わらない
 - CI のテストに windows-latest を加え、実行ファイルは x86_64・aarch64 の zip を作る
+
+### baseline と --diff
+
+2026年12月2日に作った(0.3.0)。
+
+- `yogolint baseline` は、設定の対象を全て検査し、重大度 none 以外の報告をベースラインのファイルに書く。ファイルは設定の `baseline`(設定ファイルのあるディレクトリからの相対パス)、無ければ `.yogolint-baseline.json`。リポジトリにコミットして共有する
+- 記録は行番号ではなく「ファイル・識別子・規則・語」の組と、その件数。編集で行がずれても外れない。関数ごとの同名の変数のように同じ組が何度も出るので件数を持ち、記録より多く出た分は報告する
+- `yogolint check` は、ベースラインのファイルがあれば、記録した報告を除く。終了コードも、除いた後の報告で決める。除いた件数は要約の `baselined` に、記録にあるがもう報告されない件数は `stale_baseline` に出す(検査したファイルの分だけ数える)。もう報告されない件数があれば、`yogolint baseline` で記録し直すよう知らせる
+- `--diff <ref>` は、参照と HEAD の分岐点(`git merge-base`)から変えた行にある定義だけを報告する。コミットしていない変更と、git が追跡していない新しいファイルも含む。型名を集める1回目は全てのファイルで行う(値の名前が型名で終わるかの判定のため)
+- baseline と `--diff` は一緒に使える。CI では、ベースラインで既存の違反を除き、`--diff origin/main` で変えた定義だけを見る
+- ベースラインのファイルの形式:
+
+  ```json
+  {
+    "version": 1,
+    "findings": [
+      { "path": "src/order.rs", "identifier": "OrderMgr", "rule": "denied-word", "word": "mgr", "count": 1 }
+    ]
+  }
+  ```
 
 ## 未決事項と今後の拡張
 

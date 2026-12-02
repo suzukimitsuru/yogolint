@@ -35,6 +35,10 @@ pub struct Summary {
     pub errors: usize,
     pub warnings: usize,
     pub infos: usize,
+    /// ベースラインに記録してあるので除いた件数
+    pub baselined: usize,
+    /// ベースラインに記録してあるが、もう報告されない件数(`yogolint baseline` で記録し直せる)
+    pub stale_baseline: usize,
 }
 
 impl Summary {
@@ -50,6 +54,8 @@ impl Summary {
             errors: count(Severity::Error),
             warnings: count(Severity::Warning),
             infos: count(Severity::Info),
+            baselined: 0,
+            stale_baseline: 0,
         }
     }
 }
@@ -86,10 +92,21 @@ pub fn print_text(findings: &[FileFinding], summary: &Summary) {
             finding.rule.as_str(),
         );
     }
+    let baselined = if summary.baselined > 0 {
+        format!("(ベースラインに記録した {} 件を除く)", summary.baselined)
+    } else {
+        String::new()
+    };
     eprintln!(
-        "{} ファイル: エラー {} 件、警告 {} 件、情報 {} 件",
+        "{} ファイル: エラー {} 件、警告 {} 件、情報 {} 件{baselined}",
         summary.files, summary.errors, summary.warnings, summary.infos
     );
+    if summary.stale_baseline > 0 {
+        eprintln!(
+            "ベースラインに記録した {} 件は、もう報告されない。`yogolint baseline` で記録し直せる",
+            summary.stale_baseline
+        );
+    }
 }
 
 pub fn print_json(findings: &[FileFinding], summary: &Summary) -> Result<()> {
