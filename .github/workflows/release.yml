@@ -114,7 +114,13 @@ jobs:
   release:
     name: GitHub Release
     needs: [build, publish]
-    if: ${{ !failure() && !cancelled() }}
+    # 全ての実行ファイルができ、タグの push なら crates.io への公開も済んだときだけ作る。
+    # 取り消されたジョブは failure() に当たらないので、結果を一つずつ確かめる
+    if: >-
+      ${{ always()
+      && needs.build.result == 'success'
+      && (needs.publish.result == 'success'
+      || (github.event_name != 'push' && needs.publish.result == 'skipped')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
