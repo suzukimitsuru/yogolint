@@ -852,7 +852,9 @@ create と new、init と initialize はどちらを正にするか組織ごと�
 公開: 第1段階を終えた版を 0.1.0 として crates.io に公開した(2026年12月2日)。同じ日に、実行ファイルの配布(GitHub Releases)も始めた。
 
 - 実行ファイル: Linux(x86_64・aarch64、glibc 2.35 以上)と macOS(Apple Silicon・Intel)。Windows(x86_64・aarch64)は第2段階の 0.2.0 から
-- 手順: `v` で始まるタグを push すると、`.github/workflows/release.yml` が実行ファイルを作り、crates.io に公開し、GitHub Release を作る。説明は CHANGELOG.md のその版の節
+- 手順: `v` で始まるタグを push すると、`.github/workflows/release.yml` が次の2つを並行して行う。説明は CHANGELOG.md のその版の節
+  - crates.io への公開。載せるのはソースなので、実行ファイルのビルドを待たない
+  - 実行ファイルのビルドと GitHub Release の作成。ビルドが一つでも失敗するか取り消されたら、GitHub Release を作らない(v0.2.0 で、実行機が割り当てられず取り消されたビルドの実行ファイルが欠けた GitHub Release ができたため。2026年12月2日)
 - crates.io への公開は Trusted Publishing(GitHub Actions の OIDC)で行い、API トークンを置かない
 
 ## 第2段階の計画
