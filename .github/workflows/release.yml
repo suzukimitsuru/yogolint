@@ -1,6 +1,6 @@
 name: Release
 
-# v で始まるタグを push すると、実行ファイルを作り、crates.io に公開し、GitHub Release を作る。
+# v で始まるタグを push すると、crates.io への公開と、実行ファイルを添付した GitHub Release の作成を並行して行う。
 # 公開済みの版の GitHub Release だけを作り直すときは、手動実行でタグを指定する(crates.io には公開しない)。
 on:
   push:
@@ -93,10 +93,12 @@ jobs:
             dist/*.zip
             dist/*.sha256
 
-  # crates.io に Trusted Publishing(OIDC)で公開する。API トークンは使わない
+  # crates.io に Trusted Publishing(OIDC)で公開する。API トークンは使わない。
+  # crates.io に載せるのはソースで、利用者の手元でビルドされる。実行ファイルのビルドを待たない
+  # (各 OS でビルド・テストできることは、マージ前の CI で確かめている)
   publish:
     name: publish to crates.io
-    needs: build
+    needs: verify
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
@@ -113,8 +115,8 @@ jobs:
   # GitHub Release を作り、実行ファイルを添付する。説明は CHANGELOG.md のその版の節
   release:
     name: GitHub Release
-    needs: [build, publish]
-    if: ${{ !failure() && !cancelled() }}
+    # 全ての実行ファイルができたときだけ作る(条件を書かなければ、build が一つでも失敗・取り消しなら実行しない)
+    needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
