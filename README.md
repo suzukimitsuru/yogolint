@@ -13,7 +13,11 @@ yogolint checks whether the words in definition names (functions, types, values,
 ```sh
 cargo install yogolint                     # crates.io から(Rust 1.90 以上)
 cargo install --path crates/yogolint-cli   # このリポジトリから
+```
 
+実行ファイルは [GitHub Releases](https://github.com/suzukimitsuru/yogolint/releases) にもある(Linux の x86_64・aarch64、macOS の Apple Silicon・Intel)。展開して `yogolint` を PATH の通った場所に置く。
+
+```sh
 yogolint check [paths]            # 検査する(--format text|json、--max-warnings N)
 yogolint words [paths]            # 未知語を出現回数の多い順に一覧する(--format toml でドメイン辞書の下書き)
 yogolint dicts export             # 埋め込みの標準辞書を dicts/ に書き出す(--out、--layer、--force)

@@ -849,7 +849,11 @@ create と new、init と initialize はどちらを正にするか組織ごと�
 | 禁止語の文脈による誤検出(端末の master、UI の bar、tokio の Handle) | 33 | 抑止コメントか `ignore-words` で外す |
 | 一般の英単語を略語として登録した語の展開先(caps は captures か capacity か) | — | 展開先を1つしか示せない |
 
-公開: 第1段階を終えた版を 0.1.0 として crates.io に公開する(2026年12月2日に決定)。実行ファイルの配布(GitHub Releases)は、Windows 対応と合わせて第2段階で始める。
+公開: 第1段階を終えた版を 0.1.0 として crates.io に公開した(2026年12月2日)。同じ日に、実行ファイルの配布(GitHub Releases)も始めた。
+
+- 実行ファイル: Linux(x86_64・aarch64、glibc 2.35 以上)と macOS(Apple Silicon・Intel)。Windows は第2段階で対応を確かめてから加える
+- 手順: `v` で始まるタグを push すると、`.github/workflows/release.yml` が実行ファイルを作り、crates.io に公開し、GitHub Release を作る。説明は CHANGELOG.md のその版の節
+- crates.io への公開は Trusted Publishing(GitHub Actions の OIDC)で行い、API トークンを置かない
 
 ## 未決事項と今後の拡張
 
