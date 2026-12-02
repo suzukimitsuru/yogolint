@@ -1,0 +1,15 @@
+# 変更履歴
+
+版の付け方は [Semantic Versioning](https://semver.org/lang/ja/) に従う。0.x の間は、設定・辞書の書き方や規則名が版ごとに変わりうる。
+
+## 0.1.0(2026年12月2日)
+
+第1段階の版。Rust のコードの定義名を、用語辞書と照合する。
+
+- コマンド: `check`(text・JSON)、`words`(text・JSON・ドメイン辞書の下書きの TOML)、`dicts export`
+- 抽出: tree-sitter で関数・型・値・定数の定義名を取り出す。trait 実装の中の名前は外部で決まるので検査しない
+- 規則: denied-word・denied-pattern・avoided-word・unknown-word・compound-word・short-word・function-first-word-part-of-speech・type- / value- / constant-last-word-part-of-speech・function-noun-verb-order・non-ascii-identifier・syntax-error
+- 標準辞書: verbs・nouns・abbrev・deny と、一般の英単語の english(ESDB から生成)・技術用語の tech の6層
+- 設定: `yogolint.toml`(項目名は kebab-case)。`[rules]` で規則ごとの重大度と、品詞の規則が認める品詞を変えられる。文脈で意味が変わる禁止語(flag)は `[rules.denied-word]` の `context-words` で選んだときだけ禁止する
+- Rust の命名の慣習: getter・コンストラクタ・コンビネータの名前、標準ライブラリの用語(drop・clone など)、テスト関数を考慮する
+- 対応: macOS・Linux(Windows は未確認)。最低対応の Rust は 1.90
