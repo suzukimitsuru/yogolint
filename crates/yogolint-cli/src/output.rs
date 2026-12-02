@@ -1,7 +1,7 @@
 //! 報告の整形(text・JSON)。
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use serde::Serialize;
@@ -9,9 +9,24 @@ use yogolint_core::{Finding, Rule, Severity};
 
 #[derive(Serialize)]
 pub struct FileFinding {
+    #[serde(serialize_with = "serialize_path")]
     pub path: PathBuf,
     #[serde(flatten)]
     pub finding: Finding,
+}
+
+/// 報告に出すパス。OS によらず区切りを `/` にそろえ、baseline・SARIF・CI の出力を同じにする
+pub fn display_path(path: &Path) -> String {
+    let text = path.display().to_string();
+    if std::path::MAIN_SEPARATOR == '\\' {
+        text.replace('\\', "/")
+    } else {
+        text
+    }
+}
+
+fn serialize_path<S: serde::Serializer>(path: &Path, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&display_path(path))
 }
 
 #[derive(Serialize)]
@@ -45,7 +60,7 @@ pub fn print_text(findings: &[FileFinding], summary: &Summary) {
         .map(|item| {
             let location = item.finding.location;
             (
-                format!("{}:{}:{}", item.path.display(), location.line, location.column),
+                format!("{}:{}:{}", display_path(&item.path), location.line, location.column),
                 item,
             )
         })
@@ -111,7 +126,7 @@ pub fn count_words(findings: &[FileFinding], rules: &[Rule]) -> Vec<WordCount> {
                 example: finding.identifier.clone(),
                 location: format!(
                     "{}:{}:{}",
-                    item.path.display(),
+                    display_path(&item.path),
                     finding.location.line,
                     finding.location.column
                 ),

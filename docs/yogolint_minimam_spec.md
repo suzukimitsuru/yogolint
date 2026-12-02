@@ -851,9 +851,37 @@ create と new、init と initialize はどちらを正にするか組織ごと�
 
 公開: 第1段階を終えた版を 0.1.0 として crates.io に公開した(2026年12月2日)。同じ日に、実行ファイルの配布(GitHub Releases)も始めた。
 
-- 実行ファイル: Linux(x86_64・aarch64、glibc 2.35 以上)と macOS(Apple Silicon・Intel)。Windows は第2段階で対応を確かめてから加える
+- 実行ファイル: Linux(x86_64・aarch64、glibc 2.35 以上)と macOS(Apple Silicon・Intel)。Windows(x86_64・aarch64)は第2段階の 0.2.0 から
 - 手順: `v` で始まるタグを push すると、`.github/workflows/release.yml` が実行ファイルを作り、crates.io に公開し、GitHub Release を作る。説明は CHANGELOG.md のその版の節
 - crates.io への公開は Trusted Publishing(GitHub Actions の OIDC)で行い、API トークンを置かない
+
+## 第2段階の計画
+
+2026年12月2日に決定。区切りごとに版を上げて公開する。
+
+| 順 | 内容 | 版 |
+| --- | --- | --- |
+| 1 | Windows 対応(CI と実行ファイルに Windows を加え、パスの区切りと改行を扱う) | 0.2.0 |
+| 2 | baseline と `--diff`(今ある違反を記録し、新しい違反・変更した定義だけを報告する) | 0.3.0 |
+| 3 | SARIF 出力(GitHub のコードスキャンに載せる) | 0.3.0 |
+| 4 | 言語サーバー(`yogolint lsp`)と VSCode 拡張 | 0.4.0 |
+| 5 | TypeScript・Python・Java(1言語ずつ) | 0.5.0〜 |
+| 6 | build-dict(cspell 用の .txt) | 随時 |
+| 7 | 第1段階で残った課題(意味のある数字・他のクレートの型名・略語の展開先) | 随時 |
+
+決めたこと:
+
+- 言語サーバーの部品は `lsp-server`(rust-analyzer が使う同期型)。tokio が要らず、同期型の中核をそのまま呼べる
+- VSCode 拡張は、プラットフォーム別の VSIX に実行ファイルを同梱する。Marketplace・Open VSX の発行者の登録と初回の公開は、リポジトリの持ち主が行う
+- 新しい言語を終える判定は第1段階と同じ。分野の違う2つのリポジトリで、標準辞書＋200 語以下のドメイン辞書の誤検出率が 20% 以下
+- baseline は行番号ではなく「ファイル・識別子・規則」の組で記録する。編集で行がずれても外れない
+
+### Windows 対応
+
+- 報告のパスは、OS によらず区切りを `/` にそろえる(text・JSON。baseline・SARIF も同じにする)
+- 改行が CRLF のソースでも、行・列と抑止コメントは LF と同じに働く
+- リポジトリの改行は `.gitattributes` で LF にそろえる。Windows で取り出しても、埋め込みの辞書とテストの期待値が変わらない
+- CI のテストに windows-latest を加え、実行ファイルは x86_64・aarch64 の zip を作る
 
 ## 未決事項と今後の拡張
 
