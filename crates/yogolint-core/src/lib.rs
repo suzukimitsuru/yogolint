@@ -135,6 +135,25 @@ impl Rule {
         }
     }
 
+    /// 規則が報告すること(README の規則の表と同じ)
+    pub fn description(self) -> &'static str {
+        match self {
+            Rule::DeniedWord => "禁止語(manager、info など)",
+            Rule::DeniedPattern => "禁止パターン(data1 のような連番など。識別子全体に照合する)",
+            Rule::AvoidedWord => "避ける同義語・展開すべき略語(retrieve → get、cnt → count)",
+            Rule::UnknownWord => "未知語",
+            Rule::CompoundWord => "連結語(savefile → save_file)",
+            Rule::ShortWord => "min-word-length 未満の語",
+            Rule::FunctionFirstWordPartOfSpeech => "関数名の先頭語の品詞",
+            Rule::TypeLastWordPartOfSpeech => "型名の末尾語の品詞",
+            Rule::ValueLastWordPartOfSpeech => "値の名前の末尾語の品詞",
+            Rule::ConstantLastWordPartOfSpeech => "定数名の末尾語の品詞",
+            Rule::FunctionNounVerbOrder => "名詞＋動詞の語順の関数名(user_delete → delete_user)",
+            Rule::NonAsciiIdentifier => "英字以外を含む識別子(検査しない)",
+            Rule::SyntaxError => "構文エラー内の定義(検査しない)",
+        }
+    }
+
     /// 既定の重大度。辞書の項目ごとに重大度を持つ規則は None
     pub fn default_severity(self) -> Option<Severity> {
         match self {
@@ -171,6 +190,8 @@ mod tests {
 pub struct Location {
     pub line: usize,
     pub column: usize,
+    /// 範囲の終わりの次の列。範囲は1行に収まる
+    pub end_column: usize,
     pub start_byte: usize,
     pub end_byte: usize,
 }

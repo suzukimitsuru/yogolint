@@ -4,6 +4,7 @@ mod baseline;
 mod diff;
 mod files;
 mod output;
+mod sarif;
 
 use std::collections::HashMap;
 use std::fs;
@@ -86,6 +87,8 @@ enum DictsCommand {
 enum Format {
     Text,
     Json,
+    /// SARIF 2.1.0(GitHub のコードスキャン)
+    Sarif,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -133,6 +136,10 @@ fn run(cli: Cli) -> Result<ExitCode> {
             match format {
                 Format::Text => output::print_text(&findings, &summary),
                 Format::Json => output::print_json(&findings, &summary)?,
+                Format::Sarif => {
+                    sarif::print_sarif(&findings)?;
+                    output::print_summary(&summary);
+                }
             }
             let too_many_warnings = max_warnings.is_some_and(|limit| summary.warnings > limit);
             Ok(if summary.errors > 0 || too_many_warnings {

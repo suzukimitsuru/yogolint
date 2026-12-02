@@ -18,7 +18,7 @@ cargo install --path crates/yogolint-cli   # このリポジトリから
 実行ファイルは [GitHub Releases](https://github.com/suzukimitsuru/yogolint/releases) にもある(Linux の x86_64・aarch64、macOS の Apple Silicon・Intel。Windows の x86_64・aarch64 は 0.2.0 から)。展開して `yogolint` を PATH の通った場所に置く。
 
 ```sh
-yogolint check [paths]            # 検査する(--format text|json、--max-warnings N、--diff origin/main)
+yogolint check [paths]            # 検査する(--format text|json|sarif、--max-warnings N、--diff origin/main)
 yogolint baseline                 # 今ある報告を .yogolint-baseline.json に記録し、以後の check で除く
 yogolint words [paths]            # 未知語を出現回数の多い順に一覧する(--format toml でドメイン辞書の下書き)
 yogolint dicts export             # 埋め込みの標準辞書を dicts/ に書き出す(--out、--layer、--force)
@@ -30,6 +30,26 @@ src/order/model.rs:9:3   warning  shukka_date shukka: 未知語                 
 ```
 
 終了コード: エラーが1件以上なら 1、警告だけなら 0(`--max-warnings` を超えたら 1)、設定や辞書の誤りは 2。
+
+### GitHub のコードスキャンに載せる
+
+`--format sarif` で SARIF 2.1.0 を出す。GitHub Actions で次のように上げると、リポジトリの Security タブと pull request に報告が載る。パスは実行したディレクトリからの相対パスになるので、リポジトリの根で実行する。
+
+```yaml
+permissions:
+  contents: read
+  security-events: write
+steps:
+  - uses: actions/checkout@v7
+  # 終了コード 1(エラーの報告あり)でも上げる。2(設定や辞書の誤り)なら止める
+  - run: yogolint check --format sarif > yogolint.sarif || [ $? -eq 1 ]
+  - uses: github/codeql-action/upload-sarif@v4
+    with:
+      sarif_file: yogolint.sarif
+      category: yogolint
+```
+
+重大度は error → error、warning → warning、info → note に対応する。ベースラインと `--diff` は SARIF でも効く。
 
 ## 規則
 

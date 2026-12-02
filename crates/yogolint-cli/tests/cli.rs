@@ -56,6 +56,33 @@ fn max_warnings_fails_when_exceeded() {
 }
 
 #[test]
+fn sarif_output() {
+    // 英字以外の文字の後でも、列は文字単位で数える
+    let directory = project(&[("src/lib.rs", "/* 注文 */ struct OrderMgr;\n")]);
+    let output = yogolint(directory.path(), &["check", "--format", "sarif"]);
+    let report: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    assert_eq!(report["version"], "2.1.0");
+    let run = &report["runs"][0];
+    assert_eq!(run["tool"]["driver"]["name"], "yogolint");
+    let result = &run["results"][0];
+    assert_eq!(result["ruleId"], "denied-word");
+    let index = result["ruleIndex"].as_u64().unwrap() as usize;
+    assert_eq!(run["tool"]["driver"]["rules"][index]["id"], "denied-word");
+    let location = &result["locations"][0]["physicalLocation"];
+    assert_eq!(location["artifactLocation"]["uri"], "src/lib.rs");
+    assert_eq!(location["artifactLocation"]["uriBaseId"], "%SRCROOT%");
+    assert_eq!(
+        location["region"],
+        serde_json::json!({ "startLine": 1, "startColumn": 22, "endColumn": 25 })
+    );
+    assert_eq!(result["properties"]["identifier"], "OrderMgr");
+    // 要約は標準エラーに出し、終了コードは text と同じ
+    assert!(String::from_utf8_lossy(&output.stderr).contains("1 ファイル"));
+    let text = yogolint(directory.path(), &["check"]);
+    assert_eq!(output.status.code(), text.status.code());
+}
+
+#[test]
 fn json_output() {
     let directory = project(&[("src/lib.rs", "fn retrieve_value() {}\n")]);
     let output = yogolint(directory.path(), &["check", "--format", "json"]);
