@@ -2,7 +2,7 @@
   "name": "yogolint",
   "displayName": "yogolint",
   "description": "定義名の語彙を用語辞書で検査し、「問題」パネルに報告する",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "publisher": "suzukimitsuru",
   "license": "(MIT OR Apache-2.0)",
   "repository": {
