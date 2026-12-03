@@ -1,7 +1,8 @@
-# VSIX には dist/(まとめた拡張)・server/(同梱の実行ファイル)・README・ライセンスだけを入れる
+# VSIX には dist/(まとめた拡張)・server/(同梱の実行ファイル)・アイコン・README・ライセンスだけを入れる
 **
 !dist/extension.js
 !server/**
+!images/icon.png
 !package.json
 !README.md
 !LICENSE
