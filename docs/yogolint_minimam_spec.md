@@ -944,7 +944,11 @@ create と new、init と initialize はどちらを正にするか組織ごと�
 - 設定は `yogolint.enable`(既定 true)と `yogolint.path`(既定は空)の2つだけ。変えたら言語サーバーを起動し直す。実行ファイルは、`yogolint.path`、拡張に同梱の `server/yogolint`、PATH の `yogolint` の順に探す
 - 拡張は esbuild で `dist/extension.js` の1ファイルにまとめ、VSIX には `node_modules` を入れない
 - 配り方: リリースの build ジョブで、各プラットフォームの実行ファイルを同梱した VSIX(`--target` が linux-x64・linux-arm64・darwin-arm64・darwin-x64・win32-x64・win32-arm64)を作り、GitHub Release に添付する。拡張の版は `editors/vscode/package.json` に書き、タグと合わなければリリースを止める(版を上げるときは Cargo.toml と一緒に上げる)
-- Marketplace・Open VSX への公開は、リポジトリの持ち主が発行者を登録してから行う。それまでは VSIX を手で入れる。`package.json` の `publisher` は `suzukimitsuru` と仮に置いた。登録した発行者の ID に合わせる
+- 公開先は、今のところ Visual Studio Marketplace だけにする(2026年12月3日に決定)。Open VSX(VSCodium・Cursor などが使う)には公開しない。publisher は `suzukimitsuru`(リポジトリの持ち主の他の拡張と同じ)
+- Marketplace への公開は `.github/workflows/marketplace.yml` が Trusted Publishing(GitHub Actions の OIDC、`vsce publish --oidc`)で行う。秘密情報は置かない。タグの push で動いた Release が成功したら、そのタグの GitHub Release の VSIX 6 個をチェックサムを確かめてから公開する。`--skip-duplicate` を付けるので、途中で失敗しても再実行すれば残りを公開する
+- Marketplace の publisher のポリシーは、リポジトリ `suzukimitsuru/yogolint`・ワークフロー `marketplace.yml`・環境 `marketplace` を指定している。ファイル名や環境名を変えたら、ポリシーも作り直す
+- 手動実行で `check` を選ぶと、トークンの交換だけを試して公開しない(設定の確認用。最初の交換でポリシーが恒久的に有効になる)。タグを指定すれば、そのタグの VSIX を公開し直せる
+- まだ Marketplace に無い拡張の最初の版を `--oidc` で作れるかは、文書に書いていない。断られたら、最初の版だけ管理ページから VSIX を上げ、ワークフローを再実行して残りを公開する
 - テスト: `@vscode/test-electron` で VS Code を起動し、手元でビルドした言語サーバーと話す(`npm test`。先に `cargo build -p yogolint`)。CI は ubuntu で xvfb を使って動かす
 - `@vscode/vsce` は Node.js 22.12 以上が要る(ES モジュールを require するため)。CI とリリースは Node.js 24 を使う
 

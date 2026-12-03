@@ -1,6 +1,7 @@
 name: Release
 
 # v で始まるタグを push すると、crates.io への公開と、実行ファイルを添付した GitHub Release の作成を並行して行う。
+# このワークフローが成功すると、marketplace.yml が GitHub Release の VSIX を Visual Studio Marketplace に公開する。
 # 公開済みの版の GitHub Release だけを作り直すときは、手動実行でタグを指定する(crates.io には公開しない)。
 on:
   push:

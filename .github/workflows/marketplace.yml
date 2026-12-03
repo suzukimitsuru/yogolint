@@ -1,0 +1,102 @@
+name: Marketplace
+
+# VSCode 拡張を Visual Studio Marketplace に、Trusted Publishing(GitHub Actions の OIDC)で公開する。
+# Marketplace の publisher suzukimitsuru のポリシーは、このファイル名(marketplace.yml)と環境 marketplace を指定している。
+# ファイル名や環境名を変えたら、ポリシーも作り直す。秘密情報は使わない。
+#
+# - タグの push で動いた Release が成功したら、そのタグの GitHub Release に添付した VSIX を全て公開する
+# - 手動実行: タグを指定して公開する。check を選べば、トークンの交換だけを試して公開しない(設定の確認用)
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "公開するタグ(例: v0.4.0)。check のときは不要"
+        required: false
+      check:
+        description: "トークンの交換だけを試し、公開しない"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: ${{ inputs.check && 'check trusted publishing' || 'publish to Marketplace' }}
+    # Release の手動実行(GitHub Release の作り直し)では公開しない
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch'
+      || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push') }}
+    runs-on: ubuntu-latest
+    environment: marketplace
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TAG: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_branch || inputs.tag }}
+      PUBLISHER: suzukimitsuru
+    defaults:
+      run:
+        working-directory: editors/vscode
+    steps:
+      - uses: actions/checkout@v7
+      # @vscode/vsce は Node.js 22 以上が要る。vsce の版は editors/vscode/package-lock.json で固定する
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: editors/vscode/package-lock.json
+      - run: npm ci
+
+      # GitHub の OIDC のトークンを Marketplace の資格に交換できるかだけを確かめる。資格は出力しない。
+      # 最初の交換が成功すると、Marketplace のポリシーが恒久的に有効になる
+      - name: Check the token exchange
+        if: ${{ inputs.check }}
+        run: |
+          id_token=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=marketplace.visualstudio.com" | jq -r .value)
+          echo "::add-mask::$id_token"
+          status=$(curl -sS -o response.json -w '%{http_code}' -X POST \
+            "https://marketplace.visualstudio.com/_apis/gallery/token?api-version=7.2-preview.1" \
+            -H "Authorization: FederatedToken $id_token" -H 'Content-Type: application/json' \
+            -d "{\"publisherName\": \"$PUBLISHER\"}")
+          if [ "$status" = 200 ] && jq -e '.credential | type == "string" and length > 0' response.json > /dev/null; then
+            echo "トークンを交換できた(publisher $PUBLISHER)。Trusted Publishing の設定は有効"
+            rm response.json
+          else
+            echo "::error::トークンを交換できない(HTTP $status)。Marketplace のポリシーのリポジトリ・ワークフロー・環境を確かめる"
+            jq 'del(.credential)' response.json 2>/dev/null || true
+            rm -f response.json
+            exit 1
+          fi
+
+      # GitHub Release に添付した VSIX を取ってきて、チェックサムを確かめる
+      - name: Download the VSIX files
+        if: ${{ !inputs.check }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -z "$TAG" ]; then
+            echo "::error::公開するタグを指定する"
+            exit 1
+          fi
+          mkdir vsix
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir vsix --pattern '*.vsix' --pattern '*.vsix.sha256'
+          count=$(ls vsix/*.vsix | wc -l)
+          if [ "$count" -ne 6 ]; then
+            echo "::error::$TAG の GitHub Release の VSIX が 6 個でない($count 個)"
+            exit 1
+          fi
+          (cd vsix && sha256sum -c *.sha256)
+
+      # 全てのプラットフォームを同じ版で公開する。公開済みの版・プラットフォームは飛ばす(途中で失敗した後の再実行のため)
+      - name: Publish
+        if: ${{ !inputs.check }}
+        run: npx vsce publish --oidc --skip-duplicate --packagePath vsix/*.vsix
