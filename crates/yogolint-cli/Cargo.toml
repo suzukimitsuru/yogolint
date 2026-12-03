@@ -15,7 +15,7 @@ name = "yogolint"
 path = "src/main.rs"
 
 [dependencies]
-yogolint-core = { path = "../yogolint-core", version = "0.2.0" }
+yogolint-core = { path = "../yogolint-core", version = "0.3.0" }
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
