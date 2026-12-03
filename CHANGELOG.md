@@ -2,7 +2,7 @@
 
 版の付け方は [Semantic Versioning](https://semver.org/lang/ja/) に従う。0.x の間は、設定・辞書の書き方や規則名が版ごとに変わりうる。
 
-## 未公開
+## 0.4.0(2026年12月3日)
 
 - 言語サーバー `yogolint lsp` を足した。開いている文書を保存前の内容で検査し、エディタに報告する。ベースラインに記録した報告は情報として出す
 - VSCode 拡張を足した(`editors/vscode`)。Visual Studio Marketplace に公開し、GitHub Releases にも、実行ファイルを同梱した OS・CPU ごとの VSIX を添付する
