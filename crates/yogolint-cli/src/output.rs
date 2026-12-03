@@ -81,17 +81,28 @@ pub fn print_text(findings: &[FileFinding], summary: &Summary) {
         .min(24);
     for (location, item) in &rows {
         let finding = &item.finding;
-        let mut message = finding.message.clone();
-        if !finding.suggestions.is_empty() && matches!(finding.rule, Rule::DeniedWord | Rule::DeniedPattern) {
-            message.push_str(&format!("(候補: {})", finding.suggestions.join(", ")));
-        }
         println!(
-            "{location:<location_width$}  {:<7}  {:<identifier_width$}  {message}  [{}]",
+            "{location:<location_width$}  {:<7}  {:<identifier_width$}  {}  [{}]",
             finding.severity.as_str(),
             finding.identifier,
+            message(finding),
             finding.rule.as_str(),
         );
     }
+    print_summary(summary);
+}
+
+/// 報告の文。禁止語・禁止パターンは、文に置換候補が無いので候補を添える
+pub fn message(finding: &Finding) -> String {
+    let mut message = finding.message.clone();
+    if !finding.suggestions.is_empty() && matches!(finding.rule, Rule::DeniedWord | Rule::DeniedPattern) {
+        message.push_str(&format!("(候補: {})", finding.suggestions.join(", ")));
+    }
+    message
+}
+
+/// 件数の要約を標準エラーに出す
+pub fn print_summary(summary: &Summary) {
     let baselined = if summary.baselined > 0 {
         format!("(ベースラインに記録した {} 件を除く)", summary.baselined)
     } else {

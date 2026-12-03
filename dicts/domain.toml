@@ -198,3 +198,9 @@ word = "builtin"
 pos = "adjective"
 ja = "埋め込みの"
 definition = "バイナリに埋め込んだ標準辞書"
+
+[[terms]]
+word = "sarif"
+pos = "noun"
+ja = "SARIF"
+definition = "静的解析の結果の交換形式(Static Analysis Results Interchange Format)。check の出力形式の1つ"

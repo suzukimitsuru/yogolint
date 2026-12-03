@@ -906,6 +906,18 @@ create と new、init と initialize はどちらを正にするか組織ごと�
   }
   ```
 
+### SARIF 出力
+
+2026年12月3日に作った(0.3.0)。
+
+- `yogolint check --format sarif` は SARIF 2.1.0 を標準出力に出す。要約(件数・ベースラインの知らせ)は text と同じく標準エラーに出し、終了コードも text と同じ。ベースラインと `--diff` も同じに効く
+- 規則は13個全てを `tool.driver.rules` に並べ、報告は `ruleId` と `ruleIndex` で指す。規則の説明(`shortDescription`)は README の規則の表と同じ文で、`helpUri` は README の「規則」の節。既定の重大度(`defaultConfiguration.level`)は、辞書の項目ごとに重大度を持つ規則(denied-word・denied-pattern・avoided-word)には書かない
+- 重大度は error → `error`、warning → `warning`、info → `note`
+- 位置は語の範囲(`startLine`・`startColumn`・`endColumn`)。列は文字単位なので、`columnKind` を `unicodeCodePoints` にする。終わりの列を出すため、中核の `Location` に `end_column` を足した(JSON にも出る)
+- パスは、相対パスなら `uriBaseId` を `%SRCROOT%` とした相対 URI、絶対パスなら file URI。区切りは `/`、URI に使えない文字は `%XX` にする。GitHub は相対パスをリポジトリの根から解決するので、リポジトリの根で実行する
+- 報告の文は「識別子: 文」とし、禁止語・禁止パターンは text と同じく候補を添える。識別子・語・置換候補は `properties` にも入れる
+- `partialFingerprints` は出さない。GitHub の `upload-sarif` が行の内容から作る
+
 ## 未決事項と今後の拡張
 
 最小構成では型情報と対語の整合を扱わない。次の6点を決めれば実装を始められる。

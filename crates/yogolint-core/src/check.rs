@@ -622,6 +622,7 @@ fn location(source: &str, line_starts: &[usize], start_byte: usize, end_byte: us
     Location {
         line: row + 1,
         column,
+        end_column: column + source[start_byte..end_byte].chars().count(),
         start_byte,
         end_byte,
     }
