@@ -1,0 +1,66 @@
+import * as assert from "assert";
+import * as vscode from "vscode";
+
+const WAIT_MS = 30_000;
+
+function reported(uri: vscode.Uri): vscode.Diagnostic[] {
+  return vscode.languages.getDiagnostics(uri).filter((diagnostic) => diagnostic.source === "yogolint");
+}
+
+function code(diagnostic: vscode.Diagnostic): string {
+  const value = diagnostic.code;
+  return String(typeof value === "object" ? value.value : value);
+}
+
+/** 報告が条件に合うまで待つ */
+async function waitFor(uri: vscode.Uri, matches: (diagnostics: vscode.Diagnostic[]) => boolean): Promise<vscode.Diagnostic[]> {
+  const deadline = Date.now() + WAIT_MS;
+  for (;;) {
+    const diagnostics = reported(uri);
+    if (matches(diagnostics)) {
+      return diagnostics;
+    }
+    if (Date.now() > deadline) {
+      throw new Error(`報告が条件に合わない: ${JSON.stringify(diagnostics.map((diagnostic) => diagnostic.message))}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
+async function edit(change: (edit: vscode.WorkspaceEdit) => void): Promise<void> {
+  const workspaceEdit = new vscode.WorkspaceEdit();
+  change(workspaceEdit);
+  assert.ok(await vscode.workspace.applyEdit(workspaceEdit));
+}
+
+suite("yogolint", () => {
+  const folder = () => vscode.workspace.workspaceFolders![0].uri;
+  const source = () => vscode.Uri.joinPath(folder(), "src", "lib.rs");
+  const addOrderMgr = () => edit((change) => change.insert(source(), new vscode.Position(1, 0), "/* 😀 */ struct OrderMgr;\n"));
+  const removeOrderMgr = () => edit((change) => change.delete(source(), new vscode.Range(1, 0, 2, 0)));
+
+  test("開いた文書を保存前の内容で検査し、変更で検査し直す", async () => {
+    await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(source()));
+    await addOrderMgr();
+    const diagnostics = await waitFor(source(), (found) => found.length > 0);
+    assert.deepStrictEqual(diagnostics.map(code), ["denied-word"]);
+    const { start, end } = diagnostics[0].range;
+    // 😀 は UTF-16 で 2 単位
+    assert.deepStrictEqual([start.line, start.character, end.line, end.character], [1, 21, 1, 24]);
+    assert.strictEqual(diagnostics[0].severity, vscode.DiagnosticSeverity.Warning);
+
+    await removeOrderMgr();
+    await waitFor(source(), (found) => found.length === 0);
+  });
+
+  test("無効にすると報告を消し、有効に戻すと検査し直す", async () => {
+    await addOrderMgr();
+    await waitFor(source(), (found) => found.length > 0);
+    const settings = vscode.workspace.getConfiguration("yogolint");
+    await settings.update("enable", false, vscode.ConfigurationTarget.Workspace);
+    await waitFor(source(), (found) => found.length === 0);
+    await settings.update("enable", true, vscode.ConfigurationTarget.Workspace);
+    await waitFor(source(), (found) => found.length > 0);
+    await removeOrderMgr();
+  });
+});

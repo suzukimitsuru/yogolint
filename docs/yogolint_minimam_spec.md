@@ -869,7 +869,7 @@ create と new、init と initialize はどちらを正にするか組織ごと�
 | 1 | Windows 対応(CI と実行ファイルに Windows を加え、パスの区切りと改行を扱う) | 0.2.0 | 公開(2026年12月2日) |
 | 2 | baseline と `--diff`(今ある違反を記録し、新しい違反・変更した定義だけを報告する) | 0.3.0 | 公開(2026年12月3日) |
 | 3 | SARIF 出力(GitHub のコードスキャンに載せる) | 0.3.0 | 公開(2026年12月3日) |
-| 4 | 言語サーバー(`yogolint lsp`)と VSCode 拡張 | 0.4.0 | 言語サーバーを作った。VSCode 拡張はこれから |
+| 4 | 言語サーバー(`yogolint lsp`)と VSCode 拡張 | 0.4.0 | 作った。Marketplace・Open VSX への公開はこれから |
 | 5 | TypeScript・Python・Java(1言語ずつ) | 0.5.0〜 | |
 | 6 | build-dict(cspell 用の .txt) | 随時 | |
 | 7 | 第1段階で残った課題(意味のある数字・他のクレートの型名・略語の展開先) | 随時 | |
@@ -935,6 +935,18 @@ create と new、init と initialize はどちらを正にするか組織ごと�
 - 位置は UTF-16 の単位(LSP の既定)。中核のバイト位置から、行の頭からの UTF-16 の単位の数に直す
 - Diagnostic の `code` は規則名、`codeDescription` は README の「規則」の節、`source` は `yogolint`。文は CLI の text と同じ(禁止語・禁止パターンには候補を添える)
 - CLI と共有するため、設定・辞書を読む部分を `workspace.rs` に、対象ファイルの判定を `files.rs` の `Filter` に分けた
+
+### VSCode 拡張
+
+2026年12月3日に作った(0.4.0)。`editors/vscode` に置く。
+
+- `vscode-languageclient` で `yogolint lsp` を起動するだけの薄いクライアント。対象の文書は `file` の Rust(言語を足したら `documentSelector` にも足す)。Rust の文書を開くか、ワークスペースに `yogolint.toml` があれば動く
+- 設定は `yogolint.enable`(既定 true)と `yogolint.path`(既定は空)の2つだけ。変えたら言語サーバーを起動し直す。実行ファイルは、`yogolint.path`、拡張に同梱の `server/yogolint`、PATH の `yogolint` の順に探す
+- 拡張は esbuild で `dist/extension.js` の1ファイルにまとめ、VSIX には `node_modules` を入れない
+- 配り方: リリースの build ジョブで、各プラットフォームの実行ファイルを同梱した VSIX(`--target` が linux-x64・linux-arm64・darwin-arm64・darwin-x64・win32-x64・win32-arm64)を作り、GitHub Release に添付する。拡張の版は `editors/vscode/package.json` に書き、タグと合わなければリリースを止める(版を上げるときは Cargo.toml と一緒に上げる)
+- Marketplace・Open VSX への公開は、リポジトリの持ち主が発行者を登録してから行う。それまでは VSIX を手で入れる。`package.json` の `publisher` は `suzukimitsuru` と仮に置いた。登録した発行者の ID に合わせる
+- テスト: `@vscode/test-electron` で VS Code を起動し、手元でビルドした言語サーバーと話す(`npm test`。先に `cargo build -p yogolint`)。CI は ubuntu で xvfb を使って動かす
+- `@vscode/vsce` は Node.js 22.12 以上が要る(ES モジュールを require するため)。CI とリリースは Node.js 24 を使う
 
 ## 未決事項と今後の拡張
 

@@ -1,0 +1,74 @@
+// yogolint の VSCode 拡張。`yogolint lsp` を起動するだけの薄いクライアント。
+// 検査の設定は yogolint.toml を言語サーバーと共有し、拡張の設定は有効・無効と実行ファイルのパスだけにする。
+
+import * as fs from "fs";
+import * as path from "path";
+import * as vscode from "vscode";
+import { LanguageClient, LanguageClientOptions, ServerOptions } from "vscode-languageclient/node";
+
+let client: LanguageClient | undefined;
+let output: vscode.LogOutputChannel | undefined;
+
+export async function activate(context: vscode.ExtensionContext): Promise<void> {
+  output = vscode.window.createOutputChannel("yogolint", { log: true });
+  context.subscriptions.push(output);
+  context.subscriptions.push(
+    vscode.workspace.onDidChangeConfiguration(async (event) => {
+      if (event.affectsConfiguration("yogolint")) {
+        await stop();
+        await start(context);
+      }
+    }),
+  );
+  await start(context);
+}
+
+export async function deactivate(): Promise<void> {
+  await stop();
+}
+
+async function start(context: vscode.ExtensionContext): Promise<void> {
+  const settings = vscode.workspace.getConfiguration("yogolint");
+  if (!settings.get<boolean>("enable", true)) {
+    return;
+  }
+  const command = serverPath(context, settings.get<string>("path", ""));
+  if (command === undefined) {
+    return;
+  }
+  const serverOptions: ServerOptions = { command, args: ["lsp"] };
+  const clientOptions: LanguageClientOptions = {
+    // 言語サーバーが対応する言語。言語を足したらここにも足す
+    documentSelector: [{ scheme: "file", language: "rust" }],
+    outputChannel: output,
+  };
+  client = new LanguageClient("yogolint", "yogolint", serverOptions, clientOptions);
+  try {
+    await client.start();
+  } catch (error) {
+    client = undefined;
+    void vscode.window.showErrorMessage(`yogolint の言語サーバーを起動できない(${command}): ${error}`);
+  }
+}
+
+async function stop(): Promise<void> {
+  const running = client;
+  client = undefined;
+  if (running !== undefined) {
+    await running.stop();
+  }
+}
+
+/** 設定のパス、拡張に同梱の実行ファイル、PATH の yogolint の順に探す */
+function serverPath(context: vscode.ExtensionContext, configured: string): string | undefined {
+  if (configured !== "") {
+    if (!fs.existsSync(configured)) {
+      void vscode.window.showErrorMessage(`yogolint.path の実行ファイルが無い: ${configured}`);
+      return undefined;
+    }
+    return configured;
+  }
+  const executable = process.platform === "win32" ? "yogolint.exe" : "yogolint";
+  const bundled = path.join(context.extensionPath, "server", executable);
+  return fs.existsSync(bundled) ? bundled : "yogolint";
+}

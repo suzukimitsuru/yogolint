@@ -34,9 +34,15 @@ jobs:
             echo "::error::タグ $TAG と Cargo.toml の版 $version が合わない"
             exit 1
           fi
+          extension=$(jq -r .version editors/vscode/package.json)
+          if [ "v$extension" != "$TAG" ]; then
+            echo "::error::タグ $TAG と VSCode 拡張(editors/vscode/package.json)の版 $extension が合わない"
+            exit 1
+          fi
 
   # OS・CPU ごとの実行ファイル。Linux は古い glibc でも動くよう ubuntu-22.04 で作る。
-  # Linux・macOS は tar.gz、Windows は zip にする
+  # Linux・macOS は tar.gz、Windows は zip にする。
+  # 同じ実行ファイルを同梱した、そのプラットフォーム用の VSCode 拡張(VSIX)も作る
   build:
     name: build (${{ matrix.target }})
     needs: verify
@@ -45,16 +51,22 @@ jobs:
       matrix:
         include:
           - target: x86_64-unknown-linux-gnu
+            vscode: linux-x64
             os: ubuntu-22.04
           - target: aarch64-unknown-linux-gnu
+            vscode: linux-arm64
             os: ubuntu-22.04-arm
           - target: aarch64-apple-darwin
+            vscode: darwin-arm64
             os: macos-latest
           - target: x86_64-apple-darwin
+            vscode: darwin-x64
             os: macos-latest
           - target: x86_64-pc-windows-msvc
+            vscode: win32-x64
             os: windows-latest
           - target: aarch64-pc-windows-msvc
+            vscode: win32-arm64
             os: windows-11-arm
     runs-on: ${{ matrix.os }}
     defaults:
@@ -85,12 +97,35 @@ jobs:
             tar -czf "$archive" "$name"
             shasum -a 256 "$archive" > "$archive.sha256"
           fi
+      # @vscode/vsce は Node.js 22 以上が要る
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Package the VSCode extension
+        working-directory: editors/vscode
+        run: |
+          mkdir -p server
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            cp "../../target/${{ matrix.target }}/release/yogolint.exe" server/
+          else
+            cp "../../target/${{ matrix.target }}/release/yogolint" server/
+          fi
+          npm ci
+          vsix="yogolint-$TAG-${{ matrix.vscode }}.vsix"
+          npm run package -- --target ${{ matrix.vscode }} --out "../../dist/$vsix"
+          cd ../../dist
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            sha256sum "$vsix" > "$vsix.sha256"
+          else
+            shasum -a 256 "$vsix" > "$vsix.sha256"
+          fi
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.target }}
           path: |
             dist/*.tar.gz
             dist/*.zip
+            dist/*.vsix
             dist/*.sha256
 
   # crates.io に Trusted Publishing(OIDC)で公開する。API トークンは使わない。

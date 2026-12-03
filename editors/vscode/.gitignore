@@ -1,0 +1,9 @@
+node_modules/
+dist/
+out/
+server/
+.vscode-test/
+*.vsix
+# npm run package が根からコピーする
+LICENSE
+LICENSE-MIT
