@@ -1,0 +1,69 @@
+{
+  "name": "yogolint",
+  "displayName": "yogolint",
+  "description": "定義名の語彙を用語辞書で検査し、「問題」パネルに報告する",
+  "version": "0.3.0",
+  "publisher": "suzukimitsuru",
+  "license": "(MIT OR Apache-2.0)",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/suzukimitsuru/yogolint",
+    "directory": "editors/vscode"
+  },
+  "engines": {
+    "vscode": "^1.91.0"
+  },
+  "categories": [
+    "Linters"
+  ],
+  "keywords": [
+    "lint",
+    "naming",
+    "identifier",
+    "dictionary"
+  ],
+  "activationEvents": [
+    "onLanguage:rust",
+    "workspaceContains:**/yogolint.toml"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "configuration": {
+      "title": "yogolint",
+      "properties": {
+        "yogolint.enable": {
+          "type": "boolean",
+          "default": true,
+          "description": "yogolint で検査する"
+        },
+        "yogolint.path": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "description": "yogolint の実行ファイルのパス。空なら拡張に同梱のものを使い、同梱が無ければ PATH の yogolint を使う"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "esbuild src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --target=node20 --sourcemap",
+    "typecheck": "tsc --noEmit",
+    "pretest": "npm run build && tsc",
+    "test": "node out/test/run.js",
+    "licenses": "node -e \"for (const name of ['LICENSE', 'LICENSE-MIT']) require('fs').copyFileSync('../../' + name, name)\"",
+    "package": "npm run build && npm run licenses && vsce package"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^12.0.0"
+  },
+  "devDependencies": {
+    "@types/mocha": "^10.0.10",
+    "@types/node": "^20",
+    "@types/vscode": "~1.91.0",
+    "@vscode/test-electron": "^3.1.0",
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.28.2",
+    "mocha": "^12.0.3",
+    "typescript": "^5.9"
+  }
+}

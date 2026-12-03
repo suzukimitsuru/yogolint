@@ -1,0 +1,8 @@
+# VSIX には dist/(まとめた拡張)・server/(同梱の実行ファイル)・README・ライセンスだけを入れる
+**
+!dist/extension.js
+!server/**
+!package.json
+!README.md
+!LICENSE
+!LICENSE-MIT

@@ -53,6 +53,29 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo check --workspace --all-targets --locked
 
+  # VSCode 拡張の型検査と、VS Code の中で言語サーバーと話すテスト(画面が要るので xvfb で動かす)
+  vscode:
+    name: vscode extension
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: editors/vscode
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked -p yogolint
+        working-directory: .
+      # @vscode/vsce は Node.js 22 以上が要る
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: editors/vscode/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: xvfb-run -a npm test
+
   # yogolint 自身を検査する。エラーがあれば失敗し、件数をジョブの要約に残す
   self-check:
     name: yogolint self-check
