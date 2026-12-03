@@ -22,6 +22,7 @@ yogolint check [paths]            # 検査する(--format text|json|sarif、--ma
 yogolint baseline                 # 今ある報告を .yogolint-baseline.json に記録し、以後の check で除く
 yogolint words [paths]            # 未知語を出現回数の多い順に一覧する(--format toml でドメイン辞書の下書き)
 yogolint dicts export             # 埋め込みの標準辞書を dicts/ に書き出す(--out、--layer、--force)
+yogolint lsp                      # 言語サーバーとして動く(エディタが起動する)
 ```
 
 ```text
@@ -50,6 +51,17 @@ steps:
 ```
 
 重大度は error → error、warning → warning、info → note に対応する。ベースラインと `--diff` は SARIF でも効く。
+
+### エディタで使う(言語サーバー)
+
+`yogolint lsp` は、標準入出力で LSP を話す言語サーバーとして動く。開いている文書を保存前の内容で検査し、エディタの「問題」と波線に出す。設定はワークスペースのフォルダの `yogolint.toml` を使い、設定・辞書・ベースラインを変えれば検査し直す。ベースラインに記録した報告は、情報として出す。
+
+Neovim(0.11 以上)の例:
+
+```lua
+vim.lsp.config("yogolint", { cmd = { "yogolint", "lsp" }, filetypes = { "rust" }, root_markers = { "yogolint.toml", ".git" } })
+vim.lsp.enable("yogolint")
+```
 
 ## 規則
 

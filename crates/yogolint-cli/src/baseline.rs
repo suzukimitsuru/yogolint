@@ -116,6 +116,28 @@ impl Baseline {
         findings: Vec<FileFinding>,
         checked_files: &[PathBuf],
     ) -> (Vec<FileFinding>, usize, usize) {
+        let (kept, recorded, remaining) = self.match_findings(base_dir, findings);
+        let checked: BTreeSet<String> = checked_files.iter().map(|path| relative_path(base_dir, path)).collect();
+        let stale = remaining
+            .iter()
+            .filter(|((path, ..), _)| checked.contains(path))
+            .map(|(_, count)| count)
+            .sum();
+        (kept, recorded.len(), stale)
+    }
+
+    /// 報告を (記録に無い報告, 記録にある報告) に分ける。言語サーバーが、記録にある報告を情報として出すのに使う
+    pub fn split(&self, base_dir: &Path, findings: Vec<FileFinding>) -> (Vec<FileFinding>, Vec<FileFinding>) {
+        let (kept, recorded, _) = self.match_findings(base_dir, findings);
+        (kept, recorded)
+    }
+
+    /// 報告を記録と突き合わせる。(記録に無い報告, 記録にある報告, 突き合わせ後に残った記録の件数) を返す
+    fn match_findings(
+        &self,
+        base_dir: &Path,
+        findings: Vec<FileFinding>,
+    ) -> (Vec<FileFinding>, Vec<FileFinding>, BTreeMap<Key, usize>) {
         let mut remaining: BTreeMap<Key, usize> = self
             .findings
             .iter()
@@ -129,24 +151,16 @@ impl Baseline {
                 (key, entry.count)
             })
             .collect();
-        let mut suppressed = 0;
-        let kept = findings
-            .into_iter()
-            .filter(|item| match remaining.get_mut(&key(base_dir, item)) {
-                Some(count) if *count > 0 => {
-                    *count -= 1;
-                    suppressed += 1;
-                    false
-                }
-                _ => true,
-            })
-            .collect();
-        let checked: BTreeSet<String> = checked_files.iter().map(|path| relative_path(base_dir, path)).collect();
-        let stale = remaining
-            .iter()
-            .filter(|((path, ..), _)| checked.contains(path))
-            .map(|(_, count)| count)
-            .sum();
-        (kept, suppressed, stale)
+        let (recorded, kept): (Vec<FileFinding>, Vec<FileFinding>) =
+            findings
+                .into_iter()
+                .partition(|item| match remaining.get_mut(&key(base_dir, item)) {
+                    Some(count) if *count > 0 => {
+                        *count -= 1;
+                        true
+                    }
+                    _ => false,
+                });
+        (kept, recorded, remaining)
     }
 }
