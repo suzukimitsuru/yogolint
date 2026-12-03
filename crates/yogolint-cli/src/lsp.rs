@@ -1,0 +1,467 @@
+//! 言語サーバー `yogolint lsp`。開いている文書を検査し、`textDocument/publishDiagnostics` で報告する。
+//!
+//! - 文書の内容はエディタから受け取る(保存前の内容を検査する)。変更は 300ms まとめてから検査する
+//! - 設定・辞書・ベースラインは、ワークスペースのフォルダごとに読む(`--config` を指定すれば、それだけを使う)。
+//!   型名は、読んだときにフォルダの対象ファイルの全てから集める。値の名前が型名で終われば名詞とみなすため
+//! - 設定・辞書・ベースラインが変わったら(`workspace/didChangeWatchedFiles`)、読み直して開いている全文書を検査し直す
+//! - ベースラインに記録した報告は、情報として出す(CI では報告しないが、エディタでは見えるようにする)
+//! - 位置は UTF-16 の単位で送る(LSP の既定)
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result};
+use lsp_server::{Connection, ErrorCode, Message, Notification, Request, RequestId, Response};
+use lsp_types::{
+    CodeDescription, Diagnostic, DiagnosticSeverity, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
+    DidOpenTextDocumentParams, InitializeParams, MessageType, NumberOrString, Position, PublishDiagnosticsParams,
+    Range, ShowMessageParams, Uri,
+};
+use serde_json::json;
+use yogolint_core::{Finding, Linter, Severity};
+
+use crate::baseline::{self, Baseline};
+use crate::files::Filter;
+use crate::output::{FileFinding, message};
+use crate::workspace::{Workspace, reported};
+
+/// 文書の変更をまとめる時間
+const CHANGE_DELAY: Duration = Duration::from_millis(300);
+/// README の「規則」の節
+const RULES_URL: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "#%E8%A6%8F%E5%89%87");
+
+pub fn run(config_path: Option<&Path>) -> Result<()> {
+    let (connection, io_threads) = Connection::stdio();
+    let (id, params) = connection.initialize_start()?;
+    let params: InitializeParams = serde_json::from_value(params).context("initialize の引数が不正")?;
+    let result = json!({
+        "capabilities": {
+            // 文書の内容を毎回全て受け取る
+            "textDocumentSync": { "openClose": true, "change": 1 },
+        },
+        "serverInfo": { "name": "yogolint", "version": env!("CARGO_PKG_VERSION") },
+    });
+    connection.initialize_finish(id, result)?;
+
+    let mut server = Server::new(&connection, project_roots(&params, config_path)?);
+    server.show_load_errors()?;
+    if supports_watched_files(&params) {
+        server.register_watchers()?;
+    }
+    server.main_loop()?;
+    drop(server);
+    drop(connection);
+    io_threads.join()?;
+    Ok(())
+}
+
+/// 検査の単位: (フォルダ, 設定ファイル)。設定ファイルが None なら、フォルダの yogolint.toml(無ければ既定値)
+fn project_roots(params: &InitializeParams, config_path: Option<&Path>) -> Result<Vec<(PathBuf, Option<PathBuf>)>> {
+    if let Some(path) = config_path {
+        let path = path
+            .canonicalize()
+            .with_context(|| format!("設定 {} が無い", path.display()))?;
+        let root = path.parent().map(Path::to_path_buf).unwrap_or_default();
+        return Ok(vec![(root, Some(path))]);
+    }
+    #[allow(deprecated)]
+    let uris: Vec<&Uri> = match (&params.workspace_folders, &params.root_uri) {
+        (Some(folders), _) if !folders.is_empty() => folders.iter().map(|folder| &folder.uri).collect(),
+        (_, Some(root)) => vec![root],
+        _ => vec![],
+    };
+    Ok(uris
+        .into_iter()
+        .filter_map(file_path)
+        .map(|root| (canonical(&root), None))
+        .collect())
+}
+
+fn supports_watched_files(params: &InitializeParams) -> bool {
+    params
+        .capabilities
+        .workspace
+        .as_ref()
+        .and_then(|workspace| workspace.did_change_watched_files)
+        .and_then(|watched| watched.dynamic_registration)
+        .unwrap_or(false)
+}
+
+fn file_path(uri: &Uri) -> Option<PathBuf> {
+    url::Url::parse(uri.as_str()).ok()?.to_file_path().ok()
+}
+
+fn canonical(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// ワークスペースのフォルダ1つ分の設定・辞書・型名・ベースライン
+struct Project {
+    root: PathBuf,
+    config_path: Option<PathBuf>,
+    /// 読めなければ、その理由
+    state: Result<Loaded, String>,
+}
+
+struct Loaded {
+    base_dir: PathBuf,
+    filter: Filter,
+    linter: Linter,
+    baseline: Option<Baseline>,
+    baseline_path: PathBuf,
+}
+
+impl Project {
+    fn load(root: PathBuf, config_path: Option<PathBuf>) -> Project {
+        let state = Loaded::load(&root, config_path.as_deref()).map_err(|error| format!("{error:#}"));
+        Project {
+            root,
+            config_path,
+            state,
+        }
+    }
+}
+
+impl Loaded {
+    fn load(root: &Path, config_path: Option<&Path>) -> Result<Loaded> {
+        let workspace = match config_path {
+            Some(path) => Workspace::load(Some(path))?,
+            None => Workspace::load_dir(root)?,
+        };
+        let baseline_path = workspace.baseline_path();
+        Ok(Loaded {
+            base_dir: workspace.base_dir.clone(),
+            filter: workspace.filter()?,
+            linter: workspace.linter_with_type_names()?,
+            baseline: Baseline::read(&baseline_path)?,
+            baseline_path,
+        })
+    }
+}
+
+struct Document {
+    uri: Uri,
+    path: PathBuf,
+    version: i32,
+    text: String,
+}
+
+struct Server<'a> {
+    connection: &'a Connection,
+    projects: Vec<Project>,
+    /// URI の文字列 → 文書
+    documents: HashMap<String, Document>,
+    /// 検査を待つ文書と、検査する時刻
+    pending: HashMap<String, Instant>,
+}
+
+impl<'a> Server<'a> {
+    fn new(connection: &'a Connection, roots: Vec<(PathBuf, Option<PathBuf>)>) -> Server<'a> {
+        Server {
+            connection,
+            projects: roots
+                .into_iter()
+                .map(|(root, config_path)| Project::load(root, config_path))
+                .collect(),
+            documents: HashMap::new(),
+            pending: HashMap::new(),
+        }
+    }
+
+    fn main_loop(&mut self) -> Result<()> {
+        loop {
+            let timeout = self
+                .pending
+                .values()
+                .min()
+                .map(|deadline| deadline.saturating_duration_since(Instant::now()))
+                .unwrap_or(Duration::from_secs(3600));
+            match self.connection.receiver.recv_timeout(timeout) {
+                Ok(Message::Request(request)) => {
+                    if self.connection.handle_shutdown(&request)? {
+                        return Ok(());
+                    }
+                    self.reply_unsupported(request)?;
+                }
+                Ok(Message::Notification(notification)) => {
+                    if notification.method == "exit" {
+                        return Ok(());
+                    }
+                    self.handle_notification(notification)?;
+                }
+                // client/registerCapability への応答
+                Ok(Message::Response(_)) => {}
+                Err(error) if error.is_timeout() => {}
+                Err(_) => return Ok(()),
+            }
+            self.publish_due()?;
+        }
+    }
+
+    fn handle_notification(&mut self, notification: Notification) -> Result<()> {
+        match notification.method.as_str() {
+            "textDocument/didOpen" => {
+                let params: DidOpenTextDocumentParams = serde_json::from_value(notification.params)?;
+                let item = params.text_document;
+                let key = item.uri.as_str().to_string();
+                let Some(path) = file_path(&item.uri) else {
+                    return Ok(());
+                };
+                self.documents.insert(
+                    key.clone(),
+                    Document {
+                        uri: item.uri,
+                        path: canonical(&path),
+                        version: item.version,
+                        text: item.text,
+                    },
+                );
+                self.pending.remove(&key);
+                self.publish(&key)?;
+            }
+            "textDocument/didChange" => {
+                let params: DidChangeTextDocumentParams = serde_json::from_value(notification.params)?;
+                let key = params.text_document.uri.as_str().to_string();
+                if let Some(document) = self.documents.get_mut(&key) {
+                    // 全体を送る設定なので、最後の変更が文書の全体
+                    if let Some(change) = params.content_changes.into_iter().last() {
+                        document.text = change.text;
+                    }
+                    document.version = params.text_document.version;
+                    self.pending.insert(key, Instant::now() + CHANGE_DELAY);
+                }
+            }
+            "textDocument/didClose" => {
+                let params: DidCloseTextDocumentParams = serde_json::from_value(notification.params)?;
+                let key = params.text_document.uri.as_str().to_string();
+                self.pending.remove(&key);
+                if self.documents.remove(&key).is_some() {
+                    self.send_diagnostics(params.text_document.uri, Vec::new(), None)?;
+                }
+            }
+            "workspace/didChangeWatchedFiles" => self.reload()?,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// 設定・辞書・ベースラインを読み直し、開いている全文書を検査し直す
+    fn reload(&mut self) -> Result<()> {
+        let roots: Vec<_> = self
+            .projects
+            .drain(..)
+            .map(|project| (project.root, project.config_path))
+            .collect();
+        self.projects = roots
+            .into_iter()
+            .map(|(root, config_path)| Project::load(root, config_path))
+            .collect();
+        self.show_load_errors()?;
+        self.pending.clear();
+        let keys: Vec<String> = self.documents.keys().cloned().collect();
+        for key in keys {
+            self.publish(&key)?;
+        }
+        Ok(())
+    }
+
+    fn publish_due(&mut self) -> Result<()> {
+        let now = Instant::now();
+        let due: Vec<String> = self
+            .pending
+            .iter()
+            .filter(|(_, deadline)| **deadline <= now)
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in due {
+            self.pending.remove(&key);
+            self.publish(&key)?;
+        }
+        Ok(())
+    }
+
+    /// 文書を検査して報告を送る
+    fn publish(&mut self, key: &str) -> Result<()> {
+        let Some(document) = self.documents.get(key) else {
+            return Ok(());
+        };
+        // 文書を含むフォルダのうち、最も深いもの
+        let project = self
+            .projects
+            .iter_mut()
+            .filter(|project| document.path.starts_with(&project.root))
+            .max_by_key(|project| project.root.components().count());
+        let diagnostics = match project.map(|project| &mut project.state) {
+            Some(Ok(loaded)) => diagnose_document(loaded, document),
+            _ => Vec::new(),
+        };
+        self.send_diagnostics(document.uri.clone(), diagnostics, Some(document.version))
+    }
+
+    fn send_diagnostics(&self, uri: Uri, diagnostics: Vec<Diagnostic>, version: Option<i32>) -> Result<()> {
+        let params = PublishDiagnosticsParams {
+            uri,
+            diagnostics,
+            version,
+        };
+        let notification = Notification::new("textDocument/publishDiagnostics".to_string(), params);
+        self.connection.sender.send(notification.into())?;
+        Ok(())
+    }
+
+    fn show_load_errors(&self) -> Result<()> {
+        for project in &self.projects {
+            if let Err(error) = &project.state {
+                let params = ShowMessageParams {
+                    typ: MessageType::ERROR,
+                    message: format!("yogolint: {error}"),
+                };
+                let notification = Notification::new("window/showMessage".to_string(), params);
+                self.connection.sender.send(notification.into())?;
+            }
+        }
+        Ok(())
+    }
+
+    /// 設定・辞書(TOML)とベースラインの変更を知らせてもらう
+    fn register_watchers(&self) -> Result<()> {
+        let mut patterns = vec!["**/*.toml".to_string(), format!("**/{}", baseline::DEFAULT_FILE)];
+        for project in &self.projects {
+            if let Ok(loaded) = &project.state
+                && let Some(name) = loaded.baseline_path.file_name()
+            {
+                patterns.push(format!("**/{}", name.to_string_lossy()));
+            }
+        }
+        patterns.sort();
+        patterns.dedup();
+        let watchers: Vec<_> = patterns
+            .into_iter()
+            .map(|pattern| json!({ "globPattern": pattern }))
+            .collect();
+        let request = Request::new(
+            RequestId::from("yogolint/watch".to_string()),
+            "client/registerCapability".to_string(),
+            json!({
+                "registrations": [{
+                    "id": "yogolint/watch",
+                    "method": "workspace/didChangeWatchedFiles",
+                    "registerOptions": { "watchers": watchers },
+                }]
+            }),
+        );
+        self.connection.sender.send(request.into())?;
+        Ok(())
+    }
+
+    fn reply_unsupported(&self, request: Request) -> Result<()> {
+        let response = Response::new_err(
+            request.id,
+            ErrorCode::MethodNotFound as i32,
+            format!("未対応の要求: {}", request.method),
+        );
+        self.connection.sender.send(response.into())?;
+        Ok(())
+    }
+}
+
+/// 文書を検査する。対象外のファイル(言語・include・exclude)なら報告しない
+fn diagnose_document(loaded: &mut Loaded, document: &Document) -> Vec<Diagnostic> {
+    let Some(language) = loaded.filter.language(&document.path, false) else {
+        return Vec::new();
+    };
+    let extraction = match loaded.linter.extract(language, &document.text) {
+        Ok(extraction) => extraction,
+        Err(error) => {
+            eprintln!("yogolint: {} を解析できない: {error}", document.path.display());
+            return Vec::new();
+        }
+    };
+    loaded.linter.add_type_names(&extraction);
+    let findings = loaded
+        .linter
+        .check_extraction(language, &document.text, &extraction)
+        .into_iter()
+        .map(|finding| FileFinding {
+            path: document.path.clone(),
+            finding,
+        })
+        .collect();
+    let findings = reported(findings);
+    let (new, recorded) = match &loaded.baseline {
+        Some(baseline) => baseline.split(&loaded.base_dir, findings),
+        None => (findings, Vec::new()),
+    };
+    let lines = LineIndex::new(&document.text);
+    new.iter()
+        .map(|item| diagnostic(&lines, &item.finding, false))
+        .chain(recorded.iter().map(|item| diagnostic(&lines, &item.finding, true)))
+        .collect()
+}
+
+fn diagnostic(lines: &LineIndex, finding: &Finding, recorded: bool) -> Diagnostic {
+    let severity = match finding.severity {
+        _ if recorded => DiagnosticSeverity::INFORMATION,
+        Severity::Error => DiagnosticSeverity::ERROR,
+        Severity::Warning => DiagnosticSeverity::WARNING,
+        Severity::Info | Severity::None => DiagnosticSeverity::INFORMATION,
+    };
+    let mut text = message(finding);
+    if recorded {
+        text.push_str("(ベースラインに記録済み)");
+    }
+    Diagnostic {
+        range: Range {
+            start: lines.position(finding.location.start_byte),
+            end: lines.position(finding.location.end_byte),
+        },
+        severity: Some(severity),
+        code: Some(NumberOrString::String(finding.rule.as_str().to_string())),
+        code_description: RULES_URL.parse().ok().map(|url| CodeDescription { href: url }),
+        source: Some("yogolint".to_string()),
+        message: text,
+        ..Diagnostic::default()
+    }
+}
+
+/// バイト位置を LSP の位置(行と、行の中の UTF-16 の単位の位置)にする
+struct LineIndex<'a> {
+    text: &'a str,
+    starts: Vec<usize>,
+}
+
+impl<'a> LineIndex<'a> {
+    fn new(text: &'a str) -> LineIndex<'a> {
+        let starts = std::iter::once(0)
+            .chain(text.match_indices('\n').map(|(index, _)| index + 1))
+            .collect();
+        LineIndex { text, starts }
+    }
+
+    fn position(&self, byte: usize) -> Position {
+        let line = self.starts.partition_point(|&start| start <= byte).saturating_sub(1);
+        let character = self.text[self.starts[line]..byte].encode_utf16().count();
+        Position {
+            line: line as u32,
+            character: character as u32,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn positions_count_utf16_units() {
+        let text = "fn a() {}\n/* 😀 */ struct OrderMgr;\r\nlet x;";
+        let lines = LineIndex::new(text);
+        assert_eq!(lines.position(0), Position { line: 0, character: 0 });
+        let word_start = text.find("Mgr").unwrap();
+        // 😀 は UTF-16 で 2 単位
+        assert_eq!(lines.position(word_start), Position { line: 1, character: 21 });
+        let x = text.find("x;").unwrap();
+        assert_eq!(lines.position(x), Position { line: 2, character: 4 });
+    }
+}

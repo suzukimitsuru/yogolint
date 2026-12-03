@@ -314,6 +314,7 @@ allow = ["noun", "preposition"]
 | yogolint words \[paths\] | 未知語を出現回数の多い順に一覧する。ドメイン辞書づくりの起点。`--format toml` でドメイン辞書の下書きを出す(品詞は名詞と仮置き、訳語は空) |
 | yogolint build-dict | TOML辞書からcspell用 .txt を生成する |
 | yogolint baseline | 現状の違反をベースラインに記録する |
+| yogolint lsp | 言語サーバーとして標準入出力で動く。エディタが起動する |
 | yogolint dicts export | 埋め込みの標準辞書をTOMLファイルに書き出す。--out、--layer、--force |
 
 text出力の例:
@@ -852,6 +853,7 @@ create と new、init と initialize はどちらを正にするか組織ごと�
 公開: 第1段階を終えた版を 0.1.0 として crates.io に公開した(2026年12月2日)。同じ日に、実行ファイルの配布(GitHub Releases)も始めた。
 
 - 実行ファイル: Linux(x86_64・aarch64、glibc 2.35 以上)と macOS(Apple Silicon・Intel)。Windows(x86_64・aarch64)は第2段階の 0.2.0 から
+- 第2段階の版: 0.2.0(Windows 対応、2026年12月2日)、0.3.0(baseline・`--diff`・SARIF、2026年12月3日)
 - 手順: `v` で始まるタグを push すると、`.github/workflows/release.yml` が次の2つを並行して行う。説明は CHANGELOG.md のその版の節
   - crates.io への公開。載せるのはソースなので、実行ファイルのビルドを待たない
   - 実行ファイルのビルドと GitHub Release の作成。ビルドが一つでも失敗するか取り消されたら、GitHub Release を作らない(v0.2.0 で、実行機が割り当てられず取り消されたビルドの実行ファイルが欠けた GitHub Release ができたため。2026年12月2日)
@@ -862,15 +864,15 @@ create と new、init と initialize はどちらを正にするか組織ごと�
 
 2026年12月2日に決定。区切りごとに版を上げて公開する。
 
-| 順 | 内容 | 版 |
-| --- | --- | --- |
-| 1 | Windows 対応(CI と実行ファイルに Windows を加え、パスの区切りと改行を扱う) | 0.2.0 |
-| 2 | baseline と `--diff`(今ある違反を記録し、新しい違反・変更した定義だけを報告する) | 0.3.0 |
-| 3 | SARIF 出力(GitHub のコードスキャンに載せる) | 0.3.0 |
-| 4 | 言語サーバー(`yogolint lsp`)と VSCode 拡張 | 0.4.0 |
-| 5 | TypeScript・Python・Java(1言語ずつ) | 0.5.0〜 |
-| 6 | build-dict(cspell 用の .txt) | 随時 |
-| 7 | 第1段階で残った課題(意味のある数字・他のクレートの型名・略語の展開先) | 随時 |
+| 順 | 内容 | 版 | 状態 |
+| --- | --- | --- | --- |
+| 1 | Windows 対応(CI と実行ファイルに Windows を加え、パスの区切りと改行を扱う) | 0.2.0 | 公開(2026年12月2日) |
+| 2 | baseline と `--diff`(今ある違反を記録し、新しい違反・変更した定義だけを報告する) | 0.3.0 | 公開(2026年12月3日) |
+| 3 | SARIF 出力(GitHub のコードスキャンに載せる) | 0.3.0 | 公開(2026年12月3日) |
+| 4 | 言語サーバー(`yogolint lsp`)と VSCode 拡張 | 0.4.0 | 言語サーバーを作った。VSCode 拡張はこれから |
+| 5 | TypeScript・Python・Java(1言語ずつ) | 0.5.0〜 | |
+| 6 | build-dict(cspell 用の .txt) | 随時 | |
+| 7 | 第1段階で残った課題(意味のある数字・他のクレートの型名・略語の展開先) | 随時 | |
 
 決めたこと:
 
@@ -917,6 +919,22 @@ create と new、init と initialize はどちらを正にするか組織ごと�
 - パスは、相対パスなら `uriBaseId` を `%SRCROOT%` とした相対 URI、絶対パスなら file URI。区切りは `/`、URI に使えない文字は `%XX` にする。GitHub は相対パスをリポジトリの根から解決するので、リポジトリの根で実行する
 - 報告の文は「識別子: 文」とし、禁止語・禁止パターンは text と同じく候補を添える。識別子・語・置換候補は `properties` にも入れる
 - `partialFingerprints` は出さない。GitHub の `upload-sarif` が行の内容から作る
+
+### 言語サーバー
+
+2026年12月3日に作った(0.4.0)。上の「VSCode連携」の設計に沿う。
+
+- `yogolint lsp` は、標準入出力で LSP を話す。部品は `lsp-server` と `lsp-types`
+- 文書の内容はエディタから全体を受け取り(`textDocumentSync` の change は Full)、保存前の内容を検査する。開いたときはすぐ、変えたときは 300ms まとめてから検査する。閉じたら報告を消す
+- 設定・辞書・ベースラインは、ワークスペースのフォルダごとに、フォルダの `yogolint.toml` を読む(無ければ既定値)。`--config` を指定すれば、それだけを使う。文書は、それを含む最も深いフォルダの設定で検査する。どのフォルダにも入らない文書は検査しない
+- 対象のファイルは CLI と同じに決める(言語・`include`・`exclude`・`ignore-paths`)。対象外の文書には空の報告を送る
+- 型名は、設定を読んだときにフォルダの対象ファイルの全てから集める(CLI の1回目と同じ)。開いた文書の型名も、検査のたびに加える。消した型名は、読み直すまで残る
+- 設定・辞書(`**/*.toml`)とベースラインのファイルの変更は、クライアントに `client/registerCapability` で監視を頼む(クライアントが動的な登録に対応するときだけ)。`workspace/didChangeWatchedFiles` を受けたら、全てのフォルダを読み直し、開いている全文書を検査し直す
+- 設定が読めなければ `window/showMessage` で知らせ、そのフォルダの文書は報告しない。直して保存すれば読み直す
+- ベースラインに記録した報告は、重大度によらず Information とし、文に「(ベースラインに記録済み)」を添える
+- 位置は UTF-16 の単位(LSP の既定)。中核のバイト位置から、行の頭からの UTF-16 の単位の数に直す
+- Diagnostic の `code` は規則名、`codeDescription` は README の「規則」の節、`source` は `yogolint`。文は CLI の text と同じ(禁止語・禁止パターンには候補を添える)
+- CLI と共有するため、設定・辞書を読む部分を `workspace.rs` に、対象ファイルの判定を `files.rs` の `Filter` に分けた
 
 ## 未決事項と今後の拡張
 

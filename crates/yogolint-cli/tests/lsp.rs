@@ -1,0 +1,292 @@
+//! `yogolint lsp` を起動し、標準入出力の JSON-RPC で話して確かめる。
+
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::Path;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+const WAIT: Duration = Duration::from_secs(20);
+
+struct Client {
+    child: Child,
+    stdin: ChildStdin,
+    messages: Receiver<Value>,
+    next_id: i64,
+}
+
+impl Client {
+    fn start(root: &Path) -> Client {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_yogolint"))
+            .arg("lsp")
+            .current_dir(root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        let (sender, messages) = mpsc::channel();
+        thread::spawn(move || {
+            loop {
+                let mut length = None;
+                loop {
+                    let mut line = String::new();
+                    if stdout.read_line(&mut line).unwrap_or(0) == 0 {
+                        return;
+                    }
+                    let line = line.trim_end();
+                    if line.is_empty() {
+                        break;
+                    }
+                    if let Some(value) = line.strip_prefix("Content-Length: ") {
+                        length = value.parse::<usize>().ok();
+                    }
+                }
+                let mut body = vec![0; length.unwrap()];
+                stdout.read_exact(&mut body).unwrap();
+                if sender.send(serde_json::from_slice(&body).unwrap()).is_err() {
+                    return;
+                }
+            }
+        });
+        let mut client = Client {
+            child,
+            stdin,
+            messages,
+            next_id: 1,
+        };
+        let root_uri = uri(root);
+        client.request(
+            "initialize",
+            json!({
+                "processId": null,
+                "rootUri": root_uri,
+                "workspaceFolders": [{ "uri": root_uri, "name": "test" }],
+                "capabilities": {
+                    "workspace": { "didChangeWatchedFiles": { "dynamicRegistration": true } }
+                },
+            }),
+        );
+        client.notify("initialized", json!({}));
+        client
+    }
+
+    fn send(&mut self, message: Value) {
+        let body = message.to_string();
+        write!(self.stdin, "Content-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+        self.stdin.flush().unwrap();
+    }
+
+    fn notify(&mut self, method: &str, params: Value) {
+        self.send(json!({ "jsonrpc": "2.0", "method": method, "params": params }));
+    }
+
+    /// 要求を送り、応答を待つ
+    fn request(&mut self, method: &str, params: Value) -> Value {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.send(json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
+        self.wait(|message| message["id"] == id && message.get("method").is_none())
+    }
+
+    fn wait(&mut self, matches: impl Fn(&Value) -> bool) -> Value {
+        loop {
+            let message = self
+                .messages
+                .recv_timeout(WAIT)
+                .expect("サーバーから待つ通知が届かない");
+            if matches(&message) {
+                return message;
+            }
+        }
+    }
+
+    /// 文書の報告を待つ
+    fn diagnostics(&mut self, file_uri: &str) -> Vec<Value> {
+        let message = self.wait(|message| {
+            message["method"] == "textDocument/publishDiagnostics" && message["params"]["uri"] == file_uri
+        });
+        message["params"]["diagnostics"].as_array().unwrap().clone()
+    }
+
+    fn open(&mut self, file_uri: &str, text: &str) {
+        self.notify(
+            "textDocument/didOpen",
+            json!({ "textDocument": { "uri": file_uri, "languageId": "rust", "version": 1, "text": text } }),
+        );
+    }
+
+    fn change(&mut self, file_uri: &str, version: i32, text: &str) {
+        self.notify(
+            "textDocument/didChange",
+            json!({
+                "textDocument": { "uri": file_uri, "version": version },
+                "contentChanges": [{ "text": text }],
+            }),
+        );
+    }
+
+    fn shut_down(mut self) {
+        self.request("shutdown", Value::Null);
+        self.notify("exit", Value::Null);
+        let status = self.child.wait().unwrap();
+        assert!(status.success(), "{status}");
+    }
+}
+
+fn uri(path: &Path) -> String {
+    let path = path.canonicalize().unwrap();
+    url_from_path(&path)
+}
+
+fn url_from_path(path: &Path) -> String {
+    let text = path.to_string_lossy().replace('\\', "/");
+    let text = text.strip_prefix("//?/").unwrap_or(&text).to_string();
+    if text.starts_with('/') {
+        format!("file://{text}")
+    } else {
+        format!("file:///{text}")
+    }
+}
+
+fn project(files: &[(&str, &str)]) -> tempfile::TempDir {
+    let directory = tempfile::tempdir().unwrap();
+    for (path, text) in files {
+        let path = directory.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    directory
+}
+
+fn codes(diagnostics: &[Value]) -> Vec<String> {
+    diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic["code"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn reports_open_document_with_utf16_ranges_and_rechecks_changes() {
+    let directory = project(&[("src/lib.rs", "fn load() {}\n")]);
+    let file_uri = uri(&directory.path().join("src/lib.rs"));
+    let mut client = Client::start(directory.path());
+
+    // 保存前の内容を検査する。😀 は UTF-16 で 2 単位
+    client.open(&file_uri, "fn load() {}\n/* 😀 */ struct OrderMgr;\n");
+    let diagnostics = client.diagnostics(&file_uri);
+    assert_eq!(codes(&diagnostics), ["denied-word"]);
+    let diagnostic = &diagnostics[0];
+    assert_eq!(
+        diagnostic["range"],
+        json!({ "start": { "line": 1, "character": 21 }, "end": { "line": 1, "character": 24 } })
+    );
+    assert_eq!(diagnostic["severity"], 2);
+    assert_eq!(diagnostic["source"], "yogolint");
+    assert!(
+        diagnostic["codeDescription"]["href"]
+            .as_str()
+            .unwrap()
+            .contains("github.com")
+    );
+
+    client.change(&file_uri, 2, "fn load() {}\n");
+    assert!(client.diagnostics(&file_uri).is_empty());
+
+    client.notify("textDocument/didClose", json!({ "textDocument": { "uri": file_uri } }));
+    assert!(client.diagnostics(&file_uri).is_empty());
+    client.shut_down();
+}
+
+#[test]
+fn baseline_findings_are_information() {
+    let directory = project(&[("src/lib.rs", "struct OrderMgr;\n")]);
+    let output = Command::new(env!("CARGO_BIN_EXE_yogolint"))
+        .arg("baseline")
+        .current_dir(directory.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let file_uri = uri(&directory.path().join("src/lib.rs"));
+    let mut client = Client::start(directory.path());
+
+    client.open(&file_uri, "struct OrderMgr;\nstruct UserMgr;\n");
+    let diagnostics = client.diagnostics(&file_uri);
+    let summary: Vec<(u64, u64, bool)> = diagnostics
+        .iter()
+        .map(|diagnostic| {
+            (
+                diagnostic["range"]["start"]["line"].as_u64().unwrap(),
+                diagnostic["severity"].as_u64().unwrap(),
+                diagnostic["message"].as_str().unwrap().contains("ベースライン"),
+            )
+        })
+        .collect();
+    // 記録した OrderMgr は情報(3)、新しい UserMgr は警告(2)
+    assert_eq!(summary, [(1, 2, false), (0, 3, true)]);
+    client.shut_down();
+}
+
+#[test]
+fn reloads_dictionaries_and_skips_excluded_files() {
+    let directory = project(&[
+        ("src/lib.rs", "fn load(kingaku: u32) {}\n"),
+        ("src/generated/out.rs", "fn load(kingaku: u32) {}\n"),
+    ]);
+    let file_uri = uri(&directory.path().join("src/lib.rs"));
+    let generated_uri = uri(&directory.path().join("src/generated/out.rs"));
+    let mut client = Client::start(directory.path());
+    // 設定・辞書の変更を知らせてもらうよう登録する
+    let registration = client.wait(|message| message["method"] == "client/registerCapability");
+    let id = registration["id"].clone();
+    client.send(json!({ "jsonrpc": "2.0", "id": id, "result": null }));
+
+    client.open(&file_uri, "fn load(kingaku: u32) {}\n");
+    assert_eq!(codes(&client.diagnostics(&file_uri)), ["unknown-word"]);
+
+    fs::write(
+        directory.path().join("yogolint.toml"),
+        "exclude = [\"**/generated/**\"]\ndictionaries = [\"domain.toml\"]\n",
+    )
+    .unwrap();
+    fs::write(
+        directory.path().join("domain.toml"),
+        "version = 1\nlayer = \"domain\"\n[[terms]]\nword = \"kingaku\"\npos = \"noun\"\nja = \"金額\"\n",
+    )
+    .unwrap();
+    client.notify(
+        "workspace/didChangeWatchedFiles",
+        json!({ "changes": [{ "uri": uri(&directory.path().join("yogolint.toml")), "type": 1 }] }),
+    );
+    assert!(client.diagnostics(&file_uri).is_empty());
+
+    client.open(&generated_uri, "fn load(shukka: u32) {}\n");
+    assert!(client.diagnostics(&generated_uri).is_empty());
+    client.shut_down();
+}
+
+#[test]
+fn reports_invalid_config_and_keeps_running() {
+    let directory = project(&[
+        ("yogolint.toml", "unknown-key = 1\n"),
+        ("src/lib.rs", "struct OrderMgr;\n"),
+    ]);
+    let file_uri = uri(&directory.path().join("src/lib.rs"));
+    let mut client = Client::start(directory.path());
+    let message = client.wait(|message| message["method"] == "window/showMessage");
+    assert_eq!(message["params"]["type"], 1);
+
+    client.open(&file_uri, "struct OrderMgr;\n");
+    assert!(client.diagnostics(&file_uri).is_empty());
+
+    fs::write(directory.path().join("yogolint.toml"), "").unwrap();
+    client.notify("workspace/didChangeWatchedFiles", json!({ "changes": [] }));
+    assert_eq!(codes(&client.diagnostics(&file_uri)), ["denied-word"]);
+    client.shut_down();
+}

@@ -20,32 +20,50 @@ fn glob_set(patterns: &[String]) -> Result<GlobSet> {
     Ok(builder.build()?)
 }
 
-pub fn collect(roots: &[PathBuf], base_dir: &Path, config: &Config, languages: &[Language]) -> Result<Vec<SourceFile>> {
-    let include = glob_set(&config.include)?;
-    let mut excluded = config.exclude.clone();
-    excluded.extend(config.ignore_paths.iter().cloned());
-    let exclude = glob_set(&excluded)?;
-    let base = base_dir.canonicalize().unwrap_or_else(|_| base_dir.to_path_buf());
+/// 設定の言語・include・exclude・ignore-paths で、ファイルを検査するかを決める
+pub struct Filter {
+    base: PathBuf,
+    languages: Vec<Language>,
+    include: GlobSet,
+    has_include: bool,
+    exclude: GlobSet,
+}
 
-    let accepts = |path: &Path, explicit: bool| -> Option<Language> {
+impl Filter {
+    pub fn new(base_dir: &Path, config: &Config, languages: &[Language]) -> Result<Filter> {
+        let mut excluded = config.exclude.clone();
+        excluded.extend(config.ignore_paths.iter().cloned());
+        Ok(Filter {
+            base: base_dir.canonicalize().unwrap_or_else(|_| base_dir.to_path_buf()),
+            languages: languages.to_vec(),
+            include: glob_set(&config.include)?,
+            has_include: !config.include.is_empty(),
+            exclude: glob_set(&excluded)?,
+        })
+    }
+
+    /// 検査するならその言語を返す。`explicit` は、パスを直に指定されたこと(include を見ない)
+    pub fn language(&self, path: &Path, explicit: bool) -> Option<Language> {
         let extension = path.extension()?.to_str()?;
-        let language = Language::from_extension(extension).filter(|language| languages.contains(language))?;
+        let language = Language::from_extension(extension).filter(|language| self.languages.contains(language))?;
         // glob は設定ファイルのあるディレクトリからの相対パスに照合する
         let absolute = path.canonicalize().ok()?;
-        let relative = absolute.strip_prefix(&base).unwrap_or(&absolute);
-        if exclude.is_match(relative) {
+        let relative = absolute.strip_prefix(&self.base).unwrap_or(&absolute);
+        if self.exclude.is_match(relative) {
             return None;
         }
-        if !explicit && !config.include.is_empty() && !include.is_match(relative) {
+        if !explicit && self.has_include && !self.include.is_match(relative) {
             return None;
         }
         Some(language)
-    };
+    }
+}
 
+pub fn collect(roots: &[PathBuf], filter: &Filter) -> Result<Vec<SourceFile>> {
     let mut files = Vec::new();
     for root in roots {
         if root.is_file() {
-            if let Some(language) = accepts(root, true) {
+            if let Some(language) = filter.language(root, true) {
                 files.push(SourceFile {
                     path: root.clone(),
                     language,
@@ -61,7 +79,7 @@ pub fn collect(roots: &[PathBuf], base_dir: &Path, config: &Config, languages: &
             if !entry.file_type().is_some_and(|file_type| file_type.is_file()) {
                 continue;
             }
-            if let Some(language) = accepts(entry.path(), false) {
+            if let Some(language) = filter.language(entry.path(), false) {
                 files.push(SourceFile {
                     path: clean(entry.path()),
                     language,

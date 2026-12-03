@@ -3,8 +3,10 @@
 mod baseline;
 mod diff;
 mod files;
+mod lsp;
 mod output;
 mod sarif;
+mod workspace;
 
 use std::collections::HashMap;
 use std::fs;
@@ -13,15 +15,13 @@ use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
-use yogolint_core::dict::{DictFile, builtin_text};
-use yogolint_core::{Config, Dictionary, Language, Layer, Linter, Rule, Severity};
+use yogolint_core::dict::builtin_text;
+use yogolint_core::{Layer, Rule};
 
 use crate::baseline::Baseline;
 use crate::diff::ChangedLines;
-use crate::files::SourceFile;
-use crate::output::{FileFinding, Summary};
-
-const CONFIG_FILE: &str = "yogolint.toml";
+use crate::output::Summary;
+use crate::workspace::{Workspace, reported};
 
 #[derive(Parser)]
 #[command(name = "yogolint", version, about = "定義名の語彙を用語辞書で検査する")]
@@ -60,6 +60,8 @@ enum Command {
         #[arg(long)]
         limit: Option<usize>,
     },
+    /// 言語サーバー(LSP)として標準入出力で動く。エディタが起動する
+    Lsp,
     /// 辞書を扱う
     Dicts {
         #[command(subcommand)]
@@ -171,113 +173,13 @@ fn run(cli: Cli) -> Result<ExitCode> {
             }
             Ok(ExitCode::SUCCESS)
         }
+        Command::Lsp => {
+            lsp::run(cli.config.as_deref())?;
+            Ok(ExitCode::SUCCESS)
+        }
         Command::Dicts {
             command: DictsCommand::Export { out, layer, force },
         } => export_dicts(&out, &layer, force),
-    }
-}
-
-/// 設定・辞書と、それらを置いたディレクトリ
-struct Workspace {
-    base_dir: PathBuf,
-    config: Config,
-    dictionary: Dictionary,
-}
-
-impl Workspace {
-    fn load(config_path: Option<&Path>) -> Result<Workspace> {
-        let (config, base_dir) = match config_path {
-            Some(path) => (read_config(path)?, parent_dir(path)),
-            None if Path::new(CONFIG_FILE).is_file() => (read_config(Path::new(CONFIG_FILE))?, PathBuf::from(".")),
-            None => (Config::default(), PathBuf::from(".")),
-        };
-        let mut user_files = Vec::new();
-        for dictionary in &config.dictionaries {
-            let path = base_dir.join(dictionary);
-            let text = fs::read_to_string(&path).with_context(|| format!("辞書 {} を読めない", path.display()))?;
-            user_files.push(DictFile::parse(&path.display().to_string(), &text)?);
-        }
-        let dictionary = Dictionary::load(&config.builtin_dictionaries, &user_files)?;
-        config.validate(&dictionary).map_err(anyhow::Error::msg)?;
-        Ok(Workspace {
-            base_dir,
-            config,
-            dictionary,
-        })
-    }
-
-    fn languages(&self) -> Result<Vec<Language>> {
-        self.config
-            .languages
-            .iter()
-            .map(|name| Language::from_name(name).with_context(|| format!("未対応の言語: {name}")))
-            .collect()
-    }
-
-    /// ベースラインのファイル(設定の `baseline`。無ければ既定の名前)
-    fn baseline_path(&self) -> PathBuf {
-        let name = self.config.baseline.as_deref().unwrap_or(baseline::DEFAULT_FILE);
-        if self.base_dir == Path::new(".") {
-            PathBuf::from(name)
-        } else {
-            self.base_dir.join(name)
-        }
-    }
-
-    /// 対象ファイルを全て検査し、(報告, 検査したファイル) を返す。
-    fn check(&self, paths: &[PathBuf]) -> Result<(Vec<FileFinding>, Vec<PathBuf>)> {
-        let languages = self.languages()?;
-        let roots = if paths.is_empty() {
-            vec![self.base_dir.clone()]
-        } else {
-            paths.to_vec()
-        };
-        let sources = files::collect(&roots, &self.base_dir, &self.config, &languages)?;
-        let mut linter = Linter::new(self.config.clone(), self.dictionary.clone());
-        // 1回目: 全てのファイルから定義名を抽出し、型名を集める(値の名前が型名で終われば名詞とみなすため)
-        let mut extracted = Vec::new();
-        for SourceFile { path, language } in &sources {
-            let source = match fs::read_to_string(path) {
-                Ok(source) => source,
-                Err(error) => {
-                    eprintln!("yogolint: {} を読めない: {error}", path.display());
-                    continue;
-                }
-            };
-            let extraction = linter.extract(*language, &source).map_err(anyhow::Error::msg)?;
-            linter.add_type_names(&extraction);
-            extracted.push((path, *language, source, extraction));
-        }
-        // 2回目: 検査する
-        let mut findings = Vec::new();
-        for (path, language, source, extraction) in &extracted {
-            let file_findings = linter.check_extraction(*language, source, extraction);
-            findings.extend(file_findings.into_iter().map(|finding| FileFinding {
-                path: (*path).clone(),
-                finding,
-            }));
-        }
-        Ok((findings, sources.into_iter().map(|source| source.path).collect()))
-    }
-}
-
-/// 重大度 none の規則を除いた報告
-fn reported(findings: Vec<FileFinding>) -> Vec<FileFinding> {
-    findings
-        .into_iter()
-        .filter(|finding| finding.finding.severity != Severity::None)
-        .collect()
-}
-
-fn read_config(path: &Path) -> Result<Config> {
-    let text = fs::read_to_string(path).with_context(|| format!("設定 {} を読めない", path.display()))?;
-    Config::from_toml(&text).with_context(|| format!("設定 {} が不正", path.display()))
-}
-
-fn parent_dir(path: &Path) -> PathBuf {
-    match path.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
-        _ => PathBuf::from("."),
     }
 }
 
