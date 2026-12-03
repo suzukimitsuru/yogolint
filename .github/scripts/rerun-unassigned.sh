@@ -23,9 +23,21 @@ fi
 # ci.yml の concurrency で新しい実行が取り消される)
 read -r workflow_id branch run_number < <(gh api "repos/$GH_REPO/actions/runs/$run_id" \
   --jq '"\(.workflow_id) \(.head_branch) \(.run_number)"')
-latest=$(gh api "repos/$GH_REPO/actions/workflows/$workflow_id/runs?branch=$branch&per_page=1" \
-  --jq '.workflow_runs[0].run_number')
-if [ "$latest" != "$run_number" ]; then
+runs_url="repos/$GH_REPO/actions/workflows/$workflow_id/runs?branch=$branch&per_page=1"
+# LATEST_RUN_NUMBER を与えると問い合わせの代わりに使う(問い合わせが空を返す場合を手元で確かめるため)
+if [ -n "${LATEST_RUN_NUMBER+set}" ]; then
+  latest="$LATEST_RUN_NUMBER"
+  echo "最新の実行の問い合わせ: LATEST_RUN_NUMBER で「${latest}」に差し替え"
+else
+  read -r total latest < <(gh api "$runs_url" \
+    --jq '"\(.total_count) \(.workflow_runs[0].run_number // "")"') || true
+  echo "最新の実行の問い合わせ: $runs_url → 件数「${total:-}」、最新の番号「${latest:-}」"
+fi
+if ! [[ "${latest:-}" =~ ^[0-9]+$ ]]; then
+  # Actions の中で、実際には実行があるのに空が返ったことがある(PR #15 の CI #32)。
+  # 空のまま比べると再実行を止めてしまうので、新しい実行は無いとみなして続ける
+  echo "最新の実行の番号が得られなかった(空か数字でない)ので、新しい実行は無いとみなして判定を続ける"
+elif [ "$latest" -gt "$run_number" ]; then
   echo "$branch に新しい実行(#$latest)があるので、#$run_number は再実行しない"
   exit 0
 fi
