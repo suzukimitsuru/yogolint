@@ -56,7 +56,7 @@ steps:
 
 `yogolint lsp` は、標準入出力で LSP を話す言語サーバーとして動く。開いている文書を保存前の内容で検査し、エディタの「問題」と波線に出す。設定はワークスペースのフォルダの `yogolint.toml` を使い、設定・辞書・ベースラインを変えれば検査し直す。ベースラインに記録した報告は、情報として出す。
 
-VSCode では、拡張 [editors/vscode](editors/vscode) が言語サーバーを起動する。拡張は GitHub Releases の OS・CPU ごとの VSIX(`yogolint-<版>-<プラットフォーム>.vsix`。実行ファイルを同梱)から入れる(拡張機能ビューの「…」→「VSIX からのインストール」)。
+VSCode では、拡張 [editors/vscode](editors/vscode) が言語サーバーを起動する。拡張は 0.4.0 から Visual Studio Marketplace(publisher `suzukimitsuru`)に公開する。VS Code が OS・CPU に合う版(実行ファイルを同梱)を選ぶ。GitHub Releases の VSIX(`yogolint-<版>-<プラットフォーム>.vsix`)から入れることもできる(拡張機能ビューの「…」→「VSIX からのインストール」)。
 
 Neovim(0.11 以上)の例:
 
