@@ -853,7 +853,7 @@ create と new、init と initialize はどちらを正にするか組織ごと�
 公開: 第1段階を終えた版を 0.1.0 として crates.io に公開した(2026年12月2日)。同じ日に、実行ファイルの配布(GitHub Releases)も始めた。
 
 - 実行ファイル: Linux(x86_64・aarch64、glibc 2.35 以上)と macOS(Apple Silicon・Intel)。Windows(x86_64・aarch64)は第2段階の 0.2.0 から
-- 第2段階の版: 0.2.0(Windows 対応、2026年12月2日)、0.3.0(baseline・`--diff`・SARIF、2026年12月3日)
+- 第2段階の版: 0.2.0(Windows 対応、2026年12月2日)、0.3.0(baseline・`--diff`・SARIF、2026年12月3日)、0.4.0(言語サーバーと VSCode 拡張、2026年12月3日)
 - 手順: `v` で始まるタグを push すると、`.github/workflows/release.yml` が次の2つを並行して行う。説明は CHANGELOG.md のその版の節
   - crates.io への公開。載せるのはソースなので、実行ファイルのビルドを待たない
   - 実行ファイルのビルドと GitHub Release の作成。ビルドが一つでも失敗するか取り消されたら、GitHub Release を作らない(v0.2.0 で、実行機が割り当てられず取り消されたビルドの実行ファイルが欠けた GitHub Release ができたため。2026年12月2日)
@@ -869,7 +869,7 @@ create と new、init と initialize はどちらを正にするか組織ごと�
 | 1 | Windows 対応(CI と実行ファイルに Windows を加え、パスの区切りと改行を扱う) | 0.2.0 | 公開(2026年12月2日) |
 | 2 | baseline と `--diff`(今ある違反を記録し、新しい違反・変更した定義だけを報告する) | 0.3.0 | 公開(2026年12月3日) |
 | 3 | SARIF 出力(GitHub のコードスキャンに載せる) | 0.3.0 | 公開(2026年12月3日) |
-| 4 | 言語サーバー(`yogolint lsp`)と VSCode 拡張 | 0.4.0 | 作った。0.4.0 で crates.io・GitHub Releases・Marketplace に公開する |
+| 4 | 言語サーバー(`yogolint lsp`)と VSCode 拡張 | 0.4.0 | 公開(2026年12月3日) |
 | 5 | TypeScript・Python・Java(1言語ずつ) | 0.5.0〜 | |
 | 6 | build-dict(cspell 用の .txt) | 随時 | |
 | 7 | 第1段階で残った課題(意味のある数字・他のクレートの型名・略語の展開先) | 随時 | |
@@ -943,12 +943,13 @@ create と new、init と initialize はどちらを正にするか組織ごと�
 - `vscode-languageclient` で `yogolint lsp` を起動するだけの薄いクライアント。対象の文書は `file` の Rust(言語を足したら `documentSelector` にも足す)。Rust の文書を開くか、ワークスペースに `yogolint.toml` があれば動く
 - 設定は `yogolint.enable`(既定 true)と `yogolint.path`(既定は空)の2つだけ。変えたら言語サーバーを起動し直す。実行ファイルは、`yogolint.path`、拡張に同梱の `server/yogolint`、PATH の `yogolint` の順に探す
 - 拡張は esbuild で `dist/extension.js` の1ファイルにまとめ、VSIX には `node_modules` を入れない
+- アイコンは、名前そのもの(ローマ字の yōgo。本ツールが検出する悪い命名の例)に、エディタの警告の波線を引いた絵(2026年12月3日に決定)。元は `images/icon.svg` で、字は Menlo Bold を輪郭にしてフォントに依らない。Marketplace は SVG のアイコンを受け付けないので、256px の `images/icon.png` に書き出して使う
 - 配り方: リリースの build ジョブで、各プラットフォームの実行ファイルを同梱した VSIX(`--target` が linux-x64・linux-arm64・darwin-arm64・darwin-x64・win32-x64・win32-arm64)を作り、GitHub Release に添付する。拡張の版は `editors/vscode/package.json` に書き、タグと合わなければリリースを止める(版を上げるときは Cargo.toml と一緒に上げる)
 - 公開先は、今のところ Visual Studio Marketplace だけにする(2026年12月3日に決定)。Open VSX(VSCodium・Cursor などが使う)には公開しない。publisher は `suzukimitsuru`(リポジトリの持ち主の他の拡張と同じ)
 - Marketplace への公開は `.github/workflows/marketplace.yml` が Trusted Publishing(GitHub Actions の OIDC、`vsce publish --oidc`)で行う。秘密情報は置かない。タグの push で動いた Release が成功したら、そのタグの GitHub Release の VSIX 6 個をチェックサムを確かめてから公開する。`--skip-duplicate` を付けるので、途中で失敗しても再実行すれば残りを公開する
 - Marketplace の publisher のポリシーは、リポジトリ `suzukimitsuru/yogolint`・ワークフロー `marketplace.yml`・環境 `marketplace` を指定している。ファイル名や環境名を変えたら、ポリシーも作り直す
 - 手動実行で `check` を選ぶと、トークンの交換だけを試して公開しない(設定の確認用。最初の交換でポリシーが恒久的に有効になる)。タグを指定すれば、そのタグの VSIX を公開し直せる
-- まだ Marketplace に無い拡張の最初の版を `--oidc` で作れるかは、文書に書いていない。断られたら、最初の版だけ管理ページから VSIX を上げ、ワークフローを再実行して残りを公開する
+- 0.4.0 で初めて公開した(2026年12月3日)。まだ Marketplace に無い拡張の最初の版も、`--oidc` で作れた(文書には書いていなかった)。管理ページから VSIX を上げる手間は要らなかった。6 プラットフォームの VSIX を全て公開した
 - テスト: `@vscode/test-electron` で VS Code を起動し、手元でビルドした言語サーバーと話す(`npm test`。先に `cargo build -p yogolint`)。CI は ubuntu で xvfb を使って動かす
 - `@vscode/vsce` は Node.js 22.12 以上が要る(ES モジュールを require するため)。CI とリリースは Node.js 24 を使う
 
