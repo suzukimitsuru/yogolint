@@ -6,18 +6,22 @@ use tree_sitter::{Node, Parser, Query, QueryCursor, StreamingIterator};
 
 use crate::Kind;
 
-/// 対応する言語。
+/// 対応する言語。TypeScript は文法が2つ(`.tsx` は JSX を含む)なので2つに分けるが、設定の名前は同じ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Language {
     Rust,
+    TypeScript,
+    Tsx,
 }
 
 impl Language {
-    pub const ALL: [Language; 1] = [Language::Rust];
+    pub const ALL: [Language; 3] = [Language::Rust, Language::TypeScript, Language::Tsx];
 
+    /// 設定 `languages` に書く名前
     pub fn name(self) -> &'static str {
         match self {
             Language::Rust => "rust",
+            Language::TypeScript | Language::Tsx => "typescript",
         }
     }
 
@@ -28,6 +32,8 @@ impl Language {
     pub fn extensions(self) -> &'static [&'static str] {
         match self {
             Language::Rust => &["rs"],
+            Language::TypeScript => &["ts", "mts", "cts"],
+            Language::Tsx => &["tsx"],
         }
     }
 
@@ -40,14 +46,16 @@ impl Language {
     /// 行コメントの書き出し(抑止コメントの検出に使う)
     pub fn line_comment(self) -> &'static str {
         match self {
-            Language::Rust => "//",
+            Language::Rust | Language::TypeScript | Language::Tsx => "//",
         }
     }
 
     /// 名前が外部で決まる定義か(定義でなく参照に当たるので検査しない)。
     /// Rust では trait 実装(`impl Trait for X`)の中のメソッド・関連型・関連定数。
-    fn is_external_name(self, name: Node) -> bool {
+    /// TypeScript は `is_external_typescript_name` を参照。
+    fn is_external_name(self, name: Node, source: &str) -> bool {
         match self {
+            Language::TypeScript | Language::Tsx => is_external_typescript_name(name, source),
             Language::Rust => {
                 let Some(list) = name.parent().and_then(|item| item.parent()) else {
                     return false;
@@ -61,8 +69,10 @@ impl Language {
     }
 
     /// テスト関数か。Rust では `#[test]`・`#[tokio::test]` などの属性が付いた関数。
+    /// TypeScript のテストは `it("...", () => {})` のように名前を文字列で書くので、テスト関数は無い。
     fn is_test_function(self, name: Node, source: &str) -> bool {
         match self {
+            Language::TypeScript | Language::Tsx => false,
             Language::Rust => {
                 let Some(item) = name.parent().filter(|item| item.kind() == "function_item") else {
                     return false;
@@ -81,9 +91,27 @@ impl Language {
         }
     }
 
+    /// 捕捉名で決めた種別を、言語の慣習で直す。TypeScript で大文字で始まる関数は、
+    /// React などのコンポーネントかコンストラクタ関数で、名前は名詞句なので型として検査する
+    fn adjust_kind(self, kind: Kind, name: &str) -> Kind {
+        match self {
+            Language::TypeScript | Language::Tsx
+                if kind == Kind::Function
+                    && name
+                        .trim_start_matches(['_', '$', '#'])
+                        .starts_with(|letter: char| letter.is_ascii_uppercase()) =>
+            {
+                Kind::Type
+            }
+            _ => kind,
+        }
+    }
+
     fn grammar(self) -> tree_sitter::Language {
         match self {
             Language::Rust => tree_sitter_rust::LANGUAGE.into(),
+            Language::TypeScript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+            Language::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
         }
     }
 
@@ -94,6 +122,13 @@ impl Language {
                     "{}\n{}",
                     tree_sitter_rust::TAGS_QUERY,
                     include_str!("../queries/rust/names.scm")
+                )
+            }
+            Language::TypeScript | Language::Tsx => {
+                format!(
+                    "{}\n{}",
+                    tree_sitter_typescript::TAGS_QUERY,
+                    include_str!("../queries/typescript/names.scm")
                 )
             }
         }
@@ -140,6 +175,16 @@ impl Language {
                     ("seek", &["verb"]),
                     ("display", &["verb", "noun"]),
                 ],
+                type_ending_pos: &["noun"],
+                value_ending_pos: &["noun", "preposition"],
+                constant_ending_pos: &["noun"],
+            },
+            // getter は `get` を付けたアクセサで書けるので(フィールドとして検査する)、関数名は動詞か
+            // 述語接頭辞で始める。ミドルウェアが次を呼ぶ関数の引数は `next` と書く(Express・Koa・Hono)
+            Language::TypeScript | Language::Tsx => NamingConvention {
+                function_head_pos: &["verb", "prefix"],
+                function_head_words: &[],
+                standard_terms: &[("next", &["noun"])],
                 type_ending_pos: &["noun"],
                 value_ending_pos: &["noun", "preposition"],
                 constant_ending_pos: &["noun"],
@@ -237,11 +282,13 @@ impl Extractor {
                 skipped.insert(node.start_byte(), ());
                 continue;
             }
-            if self.language.is_external_name(node) {
+            if self.language.is_external_name(node, source) {
                 continue;
             }
+            let name = &source[node.byte_range()];
+            let kind = self.language.adjust_kind(kind, name);
             let definition = Definition {
-                name: source[node.byte_range()].to_string(),
+                name: name.to_string(),
                 kind,
                 start_byte: node.start_byte(),
                 end_byte: node.end_byte(),
@@ -263,6 +310,74 @@ impl Extractor {
         extraction.skipped_in_error = skipped.len();
         extraction
     }
+}
+
+/// TypeScript で名前が外部で決まる定義か。
+/// - コンストラクタ(`constructor`)と、`override` を付けたメンバー(基底クラスが名前を決める)
+/// - オブジェクトリテラルのメソッド(`{ activate() {} }`)。受け取る側が名前を決める
+/// - `declare` の中(外部のライブラリや大域の宣言を書き写したもの)
+/// - 多重定義のシグネチャ(`function f(a: string): void;`)とその引数。名前は実装の側で検査する
+fn is_external_typescript_name(name: Node, source: &str) -> bool {
+    let Some(definition) = name.parent() else {
+        return false;
+    };
+    if definition.kind() == "method_definition" {
+        if &source[name.byte_range()] == "constructor" {
+            return true;
+        }
+        if definition.parent().is_some_and(|parent| parent.kind() == "object") {
+            return true;
+        }
+    }
+    if matches!(definition.kind(), "method_definition" | "public_field_definition") {
+        let mut cursor = definition.walk();
+        if definition
+            .children(&mut cursor)
+            .any(|child| child.kind() == "override_modifier")
+        {
+            return true;
+        }
+    }
+    let mut ancestor = Some(definition);
+    while let Some(node) = ancestor {
+        if node.kind() == "ambient_declaration" || is_overload_signature(node, source) {
+            return true;
+        }
+        ancestor = node.parent();
+    }
+    false
+}
+
+/// 後ろに同じ名前の関数・メソッドが続くシグネチャか(多重定義の宣言)
+fn is_overload_signature(node: Node, source: &str) -> bool {
+    if !matches!(node.kind(), "function_signature" | "method_signature") {
+        return false;
+    }
+    let name_of = |node: Node| {
+        node.child_by_field_name("name")
+            .map(|name| source[name.byte_range()].to_string())
+    };
+    // `export function f(): void;` は export_statement に包まれる
+    let declaration = match node.parent() {
+        Some(parent) if parent.kind() == "export_statement" => parent,
+        _ => node,
+    };
+    let mut sibling = declaration.next_named_sibling();
+    while let Some(following) = sibling {
+        if following.kind() != "comment" {
+            let following = match following.kind() {
+                "export_statement" => following.child_by_field_name("declaration").unwrap_or(following),
+                _ => following,
+            };
+            return matches!(
+                following.kind(),
+                "function_declaration" | "function_signature" | "method_definition" | "method_signature"
+            ) && name_of(following).is_some()
+                && name_of(following) == name_of(node);
+        }
+        sibling = following.next_named_sibling();
+    }
+    false
 }
 
 /// `#[test]`・`#[tokio::test]`・`#[test_case(..)]` のように、属性の最後の名前が test で始まるか。
@@ -377,6 +492,101 @@ impl Circle { fn radius(&self) -> f64 { 0.0 } }
                 ("parses_empty_input".to_string(), true),
                 ("fetches_value".to_string(), true),
                 ("build_fixture".to_string(), false)
+            ]
+        );
+    }
+
+    fn typescript_names(language: Language, source: &str) -> Vec<(String, Kind)> {
+        let mut extractor = Extractor::new(language).unwrap();
+        extractor
+            .extract(source)
+            .definitions
+            .into_iter()
+            .map(|definition| (definition.name, definition.kind))
+            .collect()
+    }
+
+    #[test]
+    fn extracts_typescript_definitions() {
+        let source = r#"
+const MAX_RETRY = 3;
+let userName = "a", [firstItem] = pair, { shortProp, longProp: renamedProp } = obj;
+export function fetchUser(userId: number, retryCount?: number, ...restArgs: string[]): void {}
+const loadOrder = async (orderId: number) => {};
+items.map(item => item);
+for (const entry of entries) {}
+try {} catch (caughtError) {}
+class OrderService extends BaseService {
+  #secretKey = 1;
+  constructor(private readonly orderRepo: Repo) { super(); }
+  get totalPrice(): number { return 0; }
+  override render(): void {}
+  async findOrder(): Promise<void> {}
+}
+interface Repository { findById(id: number): void; itemCount: number; }
+type OrderId = number;
+enum Status { Active, Inactive = 2 }
+const handlers = { onClick() {} };
+"#;
+        let expected = [
+            ("MAX_RETRY", Kind::Constant),
+            ("userName", Kind::Value),
+            ("firstItem", Kind::Value),
+            ("renamedProp", Kind::Value),
+            ("fetchUser", Kind::Function),
+            ("userId", Kind::Value),
+            ("retryCount", Kind::Value),
+            ("restArgs", Kind::Value),
+            ("loadOrder", Kind::Function),
+            ("orderId", Kind::Value),
+            ("item", Kind::Value),
+            ("entry", Kind::Value),
+            ("caughtError", Kind::Value),
+            ("OrderService", Kind::Type),
+            ("#secretKey", Kind::Value),
+            ("orderRepo", Kind::Value),
+            ("totalPrice", Kind::Value),
+            ("findOrder", Kind::Function),
+            ("Repository", Kind::Type),
+            ("findById", Kind::Function),
+            ("id", Kind::Value),
+            ("itemCount", Kind::Value),
+            ("OrderId", Kind::Type),
+            ("Status", Kind::Type),
+            ("Active", Kind::Constant),
+            ("Inactive", Kind::Constant),
+            ("handlers", Kind::Value),
+        ];
+        let expected: Vec<(String, Kind)> = expected.iter().map(|(name, kind)| (name.to_string(), *kind)).collect();
+        assert_eq!(typescript_names(Language::TypeScript, source), expected);
+    }
+
+    #[test]
+    fn skips_typescript_overloads_and_declarations() {
+        let source = r#"
+export function parse(text: string): number;
+export function parse(text: number): number;
+export function parse(input: any): number { return 0; }
+declare function externalApi(arg: number): void;
+declare global { interface Window { appState: number } }
+class Reader { read(size: number): void; read(): void; read(size?: number) {} }
+"#;
+        let found: Vec<String> = typescript_names(Language::TypeScript, source)
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(found, ["parse", "input", "Reader", "read", "size"]);
+    }
+
+    #[test]
+    fn extracts_tsx_components() {
+        let source = "export function OrderList({ orders }: Props) {\n  const totalCount = orders.length;\n  return <ul>{orders.map((order) => <li key={order.id}>{order.name}</li>)}</ul>;\n}\n";
+        assert_eq!(
+            typescript_names(Language::Tsx, source),
+            [
+                ("OrderList".to_string(), Kind::Type),
+                ("totalCount".to_string(), Kind::Value),
+                ("order".to_string(), Kind::Value)
             ]
         );
     }

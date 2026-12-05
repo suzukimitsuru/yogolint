@@ -11,12 +11,14 @@ pub struct Word {
 
 const SEPARATORS: [u8; 4] = *b"_-$.";
 
-/// 前後の `_` `$` と、Rust の生識別子の `r#` を除いた範囲を返す。
+/// 前後の `_` `$` と、Rust の生識別子の `r#`、JavaScript の private な名前の `#` を除いた範囲を返す。
 pub fn trim_identifier(identifier: &str) -> (usize, usize) {
     let bytes = identifier.as_bytes();
     let mut start = 0;
     if bytes.starts_with(b"r#") {
         start = 2;
+    } else if bytes.starts_with(b"#") {
+        start = 1;
     }
     let mut end = bytes.len();
     while start < end && matches!(bytes[start], b'_' | b'$') {

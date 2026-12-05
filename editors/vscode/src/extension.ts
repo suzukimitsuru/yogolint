@@ -39,7 +39,11 @@ async function start(context: vscode.ExtensionContext): Promise<void> {
   const serverOptions: ServerOptions = { command, args: ["lsp"] };
   const clientOptions: LanguageClientOptions = {
     // 言語サーバーが対応する言語。言語を足したらここにも足す
-    documentSelector: [{ scheme: "file", language: "rust" }],
+    documentSelector: [
+      { scheme: "file", language: "rust" },
+      { scheme: "file", language: "typescript" },
+      { scheme: "file", language: "typescriptreact" },
+    ],
     outputChannel: output,
   };
   client = new LanguageClient("yogolint", "yogolint", serverOptions, clientOptions);

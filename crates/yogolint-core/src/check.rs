@@ -209,6 +209,11 @@ impl Linter {
             .enumerate()
             .map(|(index, word)| self.judge_word(&word.text, kind, position_of(index), naming))
             .collect();
+        // is・has・can・should で始まる値・定数は真偽値の名前で、末尾は状態や動作を表す
+        // (isActive、hasChildren、shouldRetry)。末尾語の品詞は検査しない
+        let predicate_name = words.len() > 1
+            && matches!(kind, Kind::Value | Kind::Constant)
+            && matches!(&verdicts[0], Verdict::Allowed { pos } if is_predicate_prefix(pos));
         let mut findings = Vec::new();
         for ((index, word), verdict) in words.iter().enumerate().zip(verdicts.iter().cloned()) {
             let position = position_of(index);
@@ -223,6 +228,7 @@ impl Linter {
                 }
                 // テスト関数の名前は文で書くので、品詞位置は検査しない
                 Verdict::Allowed { .. } if definition.is_test => {}
+                Verdict::Allowed { .. } if predicate_name && position.last => {}
                 Verdict::Allowed { pos } => {
                     if let Some(finding) = self.check_part_of_speech(word, &pos, kind, position, &words, naming) {
                         findings.push(finding);
@@ -445,6 +451,12 @@ struct Naming {
     type_ending: Vec<String>,
     value_ending: Vec<String>,
     constant_ending: Vec<String>,
+}
+
+/// 真偽を問う述語接頭辞(is / has / can / should)か。前置詞を兼ねる変換の接頭辞
+/// (to / from / as / into / with)は含めない
+fn is_predicate_prefix(pos: &[String]) -> bool {
+    pos.iter().any(|part| part == "prefix") && !pos.iter().any(|part| part == "preposition")
 }
 
 /// 品詞の一覧を報告の文にする(動詞・名詞)
@@ -705,6 +717,38 @@ forms = ["orders"]
         assert_eq!(
             check("struct ShukkaDate;"),
             vec![("shukka".into(), Rule::UnknownWord, Severity::Warning)]
+        );
+    }
+
+    #[test]
+    fn predicate_names_end_freely() {
+        // is・has・can・should で始まる値・定数は真偽値の名前で、末尾語の品詞を問わない
+        assert_eq!(
+            check("fn run() { let is_active = true; let has_expired = false; }"),
+            vec![]
+        );
+        assert_eq!(check("const SHOULD_RETRY: bool = true;"), vec![]);
+        assert_eq!(
+            check("fn run() { let active = true; }"),
+            vec![("active".into(), Rule::ValueLastWordPartOfSpeech, Severity::Info)]
+        );
+        // 前置詞を兼ねる変換の接頭辞(to / from / as / into / with)では緩めない
+        assert_eq!(
+            check("fn run() { let with_active = true; }"),
+            vec![("active".into(), Rule::ValueLastWordPartOfSpeech, Severity::Info)]
+        );
+    }
+
+    #[test]
+    fn sub_is_reported_only_as_last_word() {
+        // 接頭辞の sub(sub_tree)は報告せず、名前の最後の語の sub(sub・order_sub)だけを略語として報告する
+        assert_eq!(check("fn run() { let sub_tree = 1; }"), vec![]);
+        assert_eq!(
+            check("fn run() { let sub = 1; let order_sub = 2; }"),
+            vec![
+                ("sub".into(), Rule::DeniedWord, Severity::Info),
+                ("sub".into(), Rule::DeniedWord, Severity::Info)
+            ]
         );
     }
 

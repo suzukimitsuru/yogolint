@@ -4,6 +4,11 @@
 
 ## 未公開
 
+- TypeScript に対応した(`.ts`・`.mts`・`.cts` と `.tsx`)。設定 `languages` の名前は `typescript` で、既定の `languages` に加えた。大文字で始まる関数(コンポーネント)は型として、getter・setter はフィールドとして検査する。コンストラクタ・`override`・オブジェクトリテラルのメソッド・`declare` の中・多重定義のシグネチャは、名前が外部で決まるので検査しない
+- VSCode 拡張が TypeScript と TypeScript React の文書も検査する
+- 標準辞書に Web・TypeScript の技術用語(dom・svg・jsx など)と、テストで名詞として使う actual・expected を足した
+- `is`・`has`・`can`・`should` で始まる値・定数(`is_active`・`isOpen`)は真偽値の名前とみなし、末尾語の品詞を検査しないようにした
+- 略語 `sub` は名前の最後の語(`sub`・`prev_sub`)のときだけ報告するようにした。`sub_tree`・`subQuery` の接頭辞は報告しない。規則は avoided-word(→ subtraction)から denied-word に変わった
 - VSCode 拡張にアイコンを付けた
 
 ## 0.4.0(2026年12月3日)
