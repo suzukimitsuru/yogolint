@@ -335,12 +335,6 @@ avoid = ["mat"]
 severity = "info"
 
 [[terms]]
-word = "subtraction"
-pos = "noun"
-avoid = ["sub"]
-severity = "info"
-
-[[terms]]
 word = "pattern"
 pos = "noun"
 avoid = ["pat"]

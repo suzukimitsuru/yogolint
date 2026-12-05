@@ -25,6 +25,8 @@
   ],
   "activationEvents": [
     "onLanguage:rust",
+    "onLanguage:typescript",
+    "onLanguage:typescriptreact",
     "workspaceContains:**/yogolint.toml"
   ],
   "main": "./dist/extension.js",

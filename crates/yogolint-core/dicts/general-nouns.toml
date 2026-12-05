@@ -7,6 +7,15 @@ layer = "nouns"
 word = "account"
 pos = "noun"
 
+# テストで期待値と実際の値を表す名詞として使う(`assert_eq!(actual, expected)`、型のテストの `type Expected`)
+[[terms]]
+word = "actual"
+pos = "noun"
+
+[[terms]]
+word = "expected"
+pos = "noun"
+
 [[terms]]
 word = "action"
 pos = "noun"
