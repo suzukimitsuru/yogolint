@@ -879,7 +879,7 @@ create と new、init と initialize はどちらを正にするか組織ごと�
 | 2 | baseline と `--diff`(今ある違反を記録し、新しい違反・変更した定義だけを報告する) | 0.3.0 | 公開(2026年12月3日) |
 | 3 | SARIF 出力(GitHub のコードスキャンに載せる) | 0.3.0 | 公開(2026年12月3日) |
 | 4 | 言語サーバー(`yogolint lsp`)と VSCode 拡張 | 0.4.0 | 公開(2026年12月3日) |
-| 5 | TypeScript・Python・Java(1言語ずつ) | 0.5.0〜 | TypeScript を作った(0.5.0)。Python・Java は未着手 |
+| 5 | TypeScript・Python・Java(1言語ずつ) | 0.5.0〜 | TypeScript を作った。0.5.0 で crates.io・GitHub Releases・Marketplace に公開する。Python・Java は未着手 |
 | 6 | build-dict(cspell 用の .txt) | 随時 | |
 | 7 | 第1段階で残った課題(意味のある数字・他のクレートの型名・略語の展開先) | 随時 | |
 
