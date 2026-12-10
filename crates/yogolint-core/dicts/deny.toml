@@ -128,6 +128,15 @@ suggest = "意味のある名前"
 avoid = ["bar", "baz", "qux", "hoge", "fuga", "piyo"]
 severity = "error"
 
+# sub は subTree・subQuery のような接頭辞にもなるので、名前の最後の語(sub、prevSub)のときだけ略語として報告する
+[[deny]]
+word = "sub"
+pos = "noun"
+reason = "意味の多い略語(subscriber・subscription・substitute・subtraction など)"
+suggest = "略さない語"
+position = "last"
+severity = "info"
+
 [[deny]]
 word = "klass"
 pos = "noun"

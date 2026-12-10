@@ -53,6 +53,16 @@ suite("yogolint", () => {
     await waitFor(source(), (found) => found.length === 0);
   });
 
+  test("TypeScript(TSX)の文書も検査する", async () => {
+    const view = vscode.Uri.joinPath(folder(), "src", "view.tsx");
+    await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(view));
+    const diagnostics = await waitFor(view, (found) => found.length > 0);
+    // 大文字で始まる関数(コンポーネント)は報告しない。値の mgr は未知語
+    assert.deepStrictEqual(diagnostics.map(code), ["unknown-word"]);
+    const { start, end } = diagnostics[0].range;
+    assert.deepStrictEqual([start.line, start.character, end.line, end.character], [1, 13, 1, 16]);
+  });
+
   test("無効にすると報告を消し、有効に戻すと検査し直す", async () => {
     await addOrderMgr();
     await waitFor(source(), (found) => found.length > 0);

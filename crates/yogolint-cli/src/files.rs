@@ -45,7 +45,12 @@ impl Filter {
     /// 検査するならその言語を返す。`explicit` は、パスを直に指定されたこと(include を見ない)
     pub fn language(&self, path: &Path, explicit: bool) -> Option<Language> {
         let extension = path.extension()?.to_str()?;
-        let language = Language::from_extension(extension).filter(|language| self.languages.contains(language))?;
+        // .tsx は文法が別でも、設定の名前は typescript なので名前で比べる
+        let language = Language::from_extension(extension).filter(|language| {
+            self.languages
+                .iter()
+                .any(|enabled_language| enabled_language.name() == language.name())
+        })?;
         // glob は設定ファイルのあるディレクトリからの相対パスに照合する
         let absolute = path.canonicalize().ok()?;
         let relative = absolute.strip_prefix(&self.base).unwrap_or(&absolute);

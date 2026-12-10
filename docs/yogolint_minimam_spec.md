@@ -10,7 +10,7 @@ Nov 20, 2026 · @鈴木 充
 
 - 対象: 関数・メソッド・クラス・インタフェース・型・変数・フィールド・引数・定数の**定義箇所**。
 - 対象外: 参照箇所(外部ライブラリの名前を含む)、コメント、文字列リテラル。これらはcspellに任せる。
-- 最小構成(第1段階)の言語: Rust のみ(yogolint 自身を検査できる)。第2段階で TypeScript、Python、Java を足す。他の言語はクエリファイルを足して増やす。
+- 最小構成(第1段階)の言語: Rust のみ(yogolint 自身を検査できる)。第2段階で TypeScript、Python、Java を足す(TypeScript は 0.5.0)。他の言語はクエリファイルを足して増やす。
 
 前段に置く命名規則lint(ここで書式は保証済みとみなす):
 
@@ -242,6 +242,7 @@ orders
 - 先頭語は `pos: verb` または述語接頭辞(is / has / can / should / to、Rust の変換慣習の from / as / into / with)にする。
   - 言語の慣習で広げる。Rust では getter をフィールド名で書き(API Guidelines の C-GETTER)、フィールド名はどの品詞でも始まりうる(`in_bounds`、`only_matching`)。コンストラクタは `new`・`empty`、コンビネータは `and_then`・`or` のように書く。そのため Rust では先頭語の品詞を問わない(既定の `allow` は全ての品詞)。名詞＋動詞の語順の規則は残す。動詞で始まる名前だけにするには、`function-first-word-part-of-speech` の `allow` を `["verb", "prefix"]` にする。
 - 末尾語は `pos: noun` にする。value種別は前置詞で終わってもよい(`started_at`、引数の `from` / `to`)。前置詞を許さないなら、`value-last-word-part-of-speech` の `allow` を `["noun"]` にする。
+- value・constant種別の名前が述語接頭辞 is / has / can / should で始まるなら、真偽値の名前とみなして末尾語の品詞を検査しない(`is_active`、`hasChildren`)。前置詞を兼ねる変換の接頭辞(to / from / as / into / with)では緩めない。
 - value・constant種別の末尾語が、リポジトリの型名の最後の語と同じなら、その分野の名詞として使っているとみなして報告しない(型 `Notify` の値 `notify`、型 `Ready` の値 `ready`)。型名は、検査する全てのファイルから先に集める。型名そのものの末尾語は今までどおり検査する。
 - 名詞＋動詞の語順: 先頭語が名詞(動詞・述語接頭辞を兼ねない語)で、2語目以降に動詞(名詞を兼ねない語)があれば報告し、動詞を先頭へ移した名前を置換候補に出す(`user_delete` → `delete_user`)。名詞で始まる関数名を許した代わりに、日本語の語順(ユーザー削除)をそのまま英語にした名前を捕まえる。`to` の後ろの動詞は不定詞(`worker_to_notify`)なので数えない。
 - テスト関数(Rust では `#[test]`・`#[tokio::test]` などの属性が付いた関数)は、名前を文で書くので5規則とも検査しない。語彙の検査はする。
@@ -488,6 +489,7 @@ create と new、init と initialize はどちらを正にするか組織ごと�
 | foo | 名詞 | 意味のない仮名 | 意味のある名前 | bar, baz, qux, hoge, fuga, piyo | エラー |
 | (連番) | パターン | data1, a2 のような連番は意図を表さない | 違いを表す語 | — | エラー |
 | (1文字) | パターン | 意図を表さない | 意味のある名前 | — | 警告(i, j, k, n, x, y は許可) |
+| sub | 名詞 | 意味の多い略語(subscriber・subscription・substitute・subtraction など) | 略さない語 | — | 情報(末尾。`sub_tree` のような接頭辞は報告しない) |
 | klass | 名詞 | 予約語を避けた綴り換えで紛らわしい | 対象を表す語 | clazz | 情報 |
 | str | 接頭辞 | 型を名前に重ねるハンガリアン記法。型は型システムが示す | 取り除く | int, arr, sz, lp, psz | 警告(先頭語) |
 | whitelist | 名詞 | 白=良・黒=悪の比喩を持ち込む | allowlist | white-list | 警告(方針次第) |
@@ -562,6 +564,8 @@ create と new、init と initialize はどちらを正にするか組織ごと�
 | 言語の標準の用語 | — | Rust の drop・clone・acquire・release・store・seek・display を、避ける同義語に当たっても許す | 標準辞書の同義語と意味が違うため(誤検出 136 件)。free は Rust 標準の用語でないので、今までどおり報告する(2026年11月27日) |
 | 語順の規則 | — | 規則 `function-noun-verb-order` を加えた(関数名が名詞で始まり、後ろに動詞がある) | 名詞で始まる関数名を許すと、`user_delete` のような日本語の語順の名前を見逃すため(2026年11月27日に決定。今後の検討で変わりうる) |
 | 値の名前の末尾語 | 名詞 | value種別は前置詞で終わってもよい。to / from / as / into / with の品詞に preposition を加えた | `started_at`、引数の `from` / `to` の慣用名(誤検出 57 件) |
+| 真偽値の名前の末尾語 | 値・定数の名前の末尾語は名詞 | is / has / can / should で始まる値・定数は、末尾語の品詞を検査しない | TypeScript の4つのリポジトリで `isActive`・`isOpen` の誤検出が計 289 件あったため。真偽値に is / has を求める方針と食い違っていた(2026年12月5日) |
+| 略語 sub | abbrev 層で sub → subtraction | deny 層の禁止語にし、名前の最後の語のときだけ報告する | `subTree`・`subQuery` の接頭辞の sub を略語として報告していたため(TypeScript の3つのリポジトリで計 64 件)。単独の sub も subtraction とは限らない(2026年12月5日) |
 | 規則名 | deny / avoid / unknown / compound / position | 「何を報告するか」を kebab-case の名詞で表す名前に改めた。deny は禁止語(`denied-word`)と禁止パターン(`denied-pattern`)に、position は関数名の先頭語と、型・値・定数の末尾語の4規則に分けた(下の対応表) | 動詞(deny・avoid)や形容詞(unknown・short)だけでは報告の中身を表さず、品詞の規則名に「品詞」が入っていなかったため。分けた規則は別々に重大度を設定できる(2026年11月27日) |
 | 規則の設定 | `unknownWord` で未知語の重大度だけを変えられる | `[rules]` で規則ごとの重大度を、品詞の規則では認める品詞(`allow`)も変えられる | 言語の慣習で緩めた規則(名詞で始まる関数名、末尾の前置詞)を、リポジトリの方針で厳しくも緩くもできるようにするため(2026年11月27日) |
 | 設定の項目名 | camelCase(`allowCompoundWords`。cspell の設定名に合わせていた) | kebab-case(`allow-compound-words`) | `[rules]` の規則名(kebab-case)と1つのファイルで混ざるため。`yogolint.toml` は cspell に読まれないので、cspell に合わせる利点が無い。未公開のうちに書き方を改めた(2026年11月27日) |
@@ -870,7 +874,7 @@ create と new、init と initialize はどちらを正にするか組織ごと�
 | 2 | baseline と `--diff`(今ある違反を記録し、新しい違反・変更した定義だけを報告する) | 0.3.0 | 公開(2026年12月3日) |
 | 3 | SARIF 出力(GitHub のコードスキャンに載せる) | 0.3.0 | 公開(2026年12月3日) |
 | 4 | 言語サーバー(`yogolint lsp`)と VSCode 拡張 | 0.4.0 | 公開(2026年12月3日) |
-| 5 | TypeScript・Python・Java(1言語ずつ) | 0.5.0〜 | |
+| 5 | TypeScript・Python・Java(1言語ずつ) | 0.5.0〜 | TypeScript を作った(0.5.0)。Python・Java は未着手 |
 | 6 | build-dict(cspell 用の .txt) | 随時 | |
 | 7 | 第1段階で残った課題(意味のある数字・他のクレートの型名・略語の展開先) | 随時 | |
 
@@ -940,7 +944,7 @@ create と new、init と initialize はどちらを正にするか組織ごと�
 
 2026年12月3日に作った(0.4.0)。`editors/vscode` に置く。
 
-- `vscode-languageclient` で `yogolint lsp` を起動するだけの薄いクライアント。対象の文書は `file` の Rust(言語を足したら `documentSelector` にも足す)。Rust の文書を開くか、ワークスペースに `yogolint.toml` があれば動く
+- `vscode-languageclient` で `yogolint lsp` を起動するだけの薄いクライアント。対象の文書は `file` の Rust・TypeScript・TypeScript React(言語を足したら `documentSelector` と `activationEvents` にも足す)。それらの文書を開くか、ワークスペースに `yogolint.toml` があれば動く
 - 設定は `yogolint.enable`(既定 true)と `yogolint.path`(既定は空)の2つだけ。変えたら言語サーバーを起動し直す。実行ファイルは、`yogolint.path`、拡張に同梱の `server/yogolint`、PATH の `yogolint` の順に探す
 - 拡張は esbuild で `dist/extension.js` の1ファイルにまとめ、VSIX には `node_modules` を入れない
 - アイコンは、名前そのもの(ローマ字の yōgo。本ツールが検出する悪い命名の例)に、エディタの警告の波線を引いた絵(2026年12月3日に決定)。元は `images/icon.svg` で、字は Menlo Bold を輪郭にしてフォントに依らない。Marketplace は SVG のアイコンを受け付けないので、256px の `images/icon.png` に書き出して使う
@@ -952,6 +956,90 @@ create と new、init と initialize はどちらを正にするか組織ごと�
 - 0.4.0 で初めて公開した(2026年12月3日)。まだ Marketplace に無い拡張の最初の版も、`--oidc` で作れた(文書には書いていなかった)。管理ページから VSIX を上げる手間は要らなかった。6 プラットフォームの VSIX を全て公開した
 - テスト: `@vscode/test-electron` で VS Code を起動し、手元でビルドした言語サーバーと話す(`npm test`。先に `cargo build -p yogolint`)。CI は ubuntu で xvfb を使って動かす
 - `@vscode/vsce` は Node.js 22.12 以上が要る(ES モジュールを require するため)。CI とリリースは Node.js 24 を使う
+
+### TypeScript
+
+2026年12月3日に作った(手順5の1つ目。0.5.0 で公開する)。
+
+- 対象のファイル: `.ts`・`.mts`・`.cts`(TypeScript の文法)と `.tsx`(TSX の文法)。文法は2つでも、設定 `languages` の名前はどちらも `typescript`。JavaScript(`.js`・`.jsx`)はまだ対象にしない
+- 既定の `languages` を `["rust", "typescript"]` にした
+- 文法は tree-sitter-typescript 0.23(crates.io の最新)。同梱の tags.scm は TypeScript に固有のシグネチャとインタフェースしか持たない(関数・クラスは JavaScript の tags.scm にある)。そのため、関数・クラス・メソッド・値は `queries/typescript/names.scm` に全て書いた
+
+抽出する定義:
+
+| 種別 | 定義 |
+| --- | --- |
+| function | 関数宣言、関数式・アロー関数を代入した変数、クラスのメソッド、インタフェースのメソッドのシグネチャ |
+| type | クラス・インタフェース・型の別名・enum。大文字で始まる関数(React などのコンポーネントとコンストラクタ関数。名前は名詞句なので型として検査する) |
+| value | 変数、配列の分割代入の名前、別名を付けた分割代入(`{ id: orderId }`)、引数、クラスのフィールド、インタフェースのプロパティ、getter・setter、for の変数、catch の変数 |
+| constant | enum のメンバー、大文字と `_` だけの名前の変数(`MAX_RETRY`) |
+
+抽出しない定義(名前が外部で決まるもの):
+
+- `constructor` と、`override` を付けたメンバー(基底クラスが名前を決める)
+- オブジェクトリテラルのメソッド(`{ activate() {} }`)。受け取る側が名前を決める
+- `declare` の中(外部のライブラリや大域の宣言を書き写したもの)
+- 多重定義のシグネチャとその引数。名前は実装の側で1度だけ検査する
+- 分割代入で取り出しただけの名前(`const { id } = order`)。名前はオブジェクトの側で決まる
+- 型引数(`<T>`)と名前空間。Rust と同じく検査しない
+
+命名の慣習:
+
+- 関数名の先頭語は動詞か述語接頭辞にする(既定の `allow` は verb・prefix)。Rust と違って getter は `get` を付けたアクセサで書け、フィールドとして検査するため
+- ミドルウェアが次を呼ぶ関数の引数 `next`(Express・Koa・Hono の慣習)は、標準の用語として名詞で許す
+- private な名前の `#`(`#secretKey`)は、`_` と同じく除いてから分割する
+- 行単位の抑止コメントは Rust と同じ `//`
+
+辞書: tech 層に、2つのリポジトリの両方に出た Web・TypeScript の語(dom・svg・iframe・jsx・tsx・href・jwt・unmount など)を足した。nouns 層に、テストで名詞として使う actual・expected を足した(Rust の `let expected` にも効く)。
+
+計測(2026年12月3日・5日。既定の設定、release ビルド、Apple Silicon の MacBook)。tech 層の語と TypeScript の慣習(大文字で始まる関数を型とみなす、`next` を名詞で許す)は hono・excalidraw で決めたので、辞書づくりにも規則の調整にも使わないリポジトリを2つ加えた(vuejs/core・typeorm)。Rust の axum・rodio と同じ役目。2つを測るまで tech 層や規則は変えなかった:
+
+| リポジトリ | 分野 | 版(コミット) | `.ts` 等 | `.tsx` | 行 | 所要時間 |
+| --- | --- | --- | --- | --- | --- | --- |
+| [hono](https://github.com/honojs/hono) | Web フレームワーク | v4.13.23(717dc17) | 428 | 32 | 97,113 | 0.87 秒 |
+| [excalidraw](https://github.com/excalidraw/excalidraw) | 作図アプリ(React) | v0.18.1(a2ec288) | 259 | 257 | 133,419 | 0.79 秒 |
+| [vuejs/core](https://github.com/vuejs/core)(辞書づくりに不使用) | UI フレームワークとコンパイラ | v3.5.47(4d464dc) | 488 | 5 | 171,644 | 0.80 秒 |
+| [typeorm](https://github.com/typeorm/typeorm)(辞書づくりに不使用) | データベースの ORM | 1.1.4(a68efba) | 3,620 | 5 | 306,274 | 2.2 秒 |
+
+| 項目 | hono | excalidraw | vuejs/core | typeorm |
+| --- | --- | --- | --- | --- |
+| 誤検出率(標準辞書＋ドメイン辞書、直す前) | 2.4% | 15.6% | **6.1%** | **11.4%** |
+| 報告(標準辞書だけ) | 8,264 | 5,589 | 10,056 | 9,801 |
+| 誤検出率(標準辞書だけ) | 7.4% | 27.2% | 15.3% | 17.7% |
+| 報告(標準辞書＋ドメイン辞書) | 7,836 | 4,827 | 9,098 | 9,036 |
+| **誤検出率(標準辞書＋ドメイン辞書)** | **2.0%** | **14.0%** | **5.3%** | **9.9%** |
+| ドメイン辞書の語数 | 125 | 112 | 200 | 144 |
+
+- 「直す前」は、vuejs/core・typeorm で見つかった2つの誤り(述語接頭辞で始まる真偽値の名前、接頭辞の sub)を直す前の値。辞書づくりに使わない2つの判定には、この値を使う。下の行は、2つを直した後(2026年12月5日)の値
+
+- **4つとも完成の判定(20% 以下)を満たした。** 辞書づくりに使わない vuejs/core・typeorm も、直す前で 6.1%・11.4% だった。hono・excalidraw に合わせただけの結果ではない。
+- 分類の基準は Rust と同じで、方針どおりの報告を正しい検出に数えた。hono の率が低いのは、Context の引数を `c`、要求・応答を `req`・`res` と書く慣習が多く(1文字の名前 1,918 件、`res`・`req` 1,991 件)、それらを正しい検出に数えたため。typeorm も、テストの連番の名前(`post1`・`category2` など 3,451 件)を正しい検出に数えた。
+- ドメイン辞書は `yogolint words --format toml` の下書きから、略語・誤字・人名・英語以外の語・連結語(`firstname` など)を消したもの。vuejs/core は残った 225 語のうち、出現の多い 200 語(上限)を使った。
+- vuejs/core はセミコロンを書かない(`.prettierrc` が `semi: false`)が、文法が読めない構文は 0 件だった。
+- 2026年12月5日に、4つのリポジトリの分類を見直した。直す前の hono・excalidraw の値は、12月3日の初めの計測(1.9%・14.8%)より上がった。見直した点:
+  - 新しい2つで見つかった誤検出の区分(下の表の「新」)を、hono・excalidraw にも当てた。中でも述語接頭辞で始まる真偽値の名前は、12月3日には正しい検出に数えていた
+  - hono・excalidraw に合わせすぎていた区分を絞った。座標の添字は x・y・z・p の後の数字だけにし、`n1`・`a11` のような連番は正しい検出にした。UI の `bar` は `progressBar` のような部品の名前だけにし、`foo`・`bar` の仮の名前は正しい検出にした。生成コードの符号は `ddd` のような1文字の繰り返しを除いた
+
+標準辞書＋ドメイン辞書で残った誤検出(直す前。「新」は vuejs/core・typeorm で見つかった区分):
+
+| 原因 | hono | excalidraw | vuejs/core | typeorm | 方針 |
+| --- | --- | --- | --- | --- | --- |
+| 分野の用語が避ける語に当たる(`ref`・`refs`、SQL の `drop`、コンパイラの `transform`、Vue の `setup`、`JSON.stringify` の `stringify`)。`ref` 以外は新 | 66 | 119 | 281 | 263 | 課題。ドメイン辞書に載せても避ける語の検査は外れない |
+| 座標・数式の添字が連番に当たる(`x1`・`y2`・`p0`) | 2 | 419 | 15 | 4 | 手順7の「意味のある数字」と合わせて決める |
+| 新: インタフェースを実装したメソッド(typeorm の各ドライバーの `rollbackTransaction` など)。シグネチャと同じ名前を実装ごとに重ねて報告する | 8 | 4 | 4 | 310 | 課題。Rust はトレイトの実装を検査しないが、TypeScript はどのメソッドがインタフェースを実装したかを構文から決められない |
+| 関数を持つ値が動詞で終わる(`onClose`・`setShow`、引数 `done: () => void`、`vi.fn()` のモック) | 67 | 77 | 158 | 12 | 課題。型を見ないと関数か分からない |
+| 新: 述語接頭辞で始まる真偽値の名前(`isActive`・`isOpen`)の末尾が名詞でない | 21 | 91 | 66 | 111 | 直した。is・has・can・should で始まる値・定数は末尾語の品詞を検査しない。直した後は excalidraw・vuejs/core に1件ずつ残る(was・did で始まる名前) |
+| 新: SQL の句を名前にした引数(`ifExists`・`ifNotExists`) | 0 | 0 | 0 | 236 | 課題 |
+| 新: 接頭辞の sub(`subTree`・`subQuery`)が略語 sub → subtraction に当たる | 8 | 0 | 12 | 44 | 直した。sub を禁止語にし、名前の最後の語のときだけ報告する。直した後は0件 |
+| 型を作る型(型引数を取る別名 `Merge`・`ValueOf`)の末尾が名詞でない | 11 | 12 | 18 | 2 | 課題 |
+| 新: 外部が名前を決めるメソッド(yargs のコマンドの `handler`・`builder`・`describe`) | 0 | 0 | 0 | 41 | 課題 |
+| 新: 大文字で始まるがコンポーネントでない関数(デコレーター `ManyToMany`、演算子 `LessThan`)を型として検査する | 0 | 4 | 3 | 26 | 課題 |
+| 生成コードの名前(emscripten の `viii`) | 0 | 14 | 0 | 1 | `exclude` で外す |
+| 文脈で意味が変わる禁止語(UI の `bar`) | 0 | 13 | 0 | 2 | Rust と同じく `context-words` で扱う |
+| React のクラスのライフサイクル(`componentDidMount`) | 0 | 12 | 0 | 0 | 課題(`override` を書かないため外せない) |
+| 文法が読めない構文 | 5 | 0 | 0 | 0 | 下記 |
+
+- 文法が読めない構文: セミコロンを書かないコードで、インタフェースに `<` で始まる呼び出しシグネチャが並ぶと、tree-sitter-typescript 0.23 は構文エラーにする。hono の 5 ファイルで定義 313 件を検査できなかった(`syntax-error` の情報として報告する)。文法の版を上げて直るかは確かめていない
 
 ## 未決事項と今後の拡張
 

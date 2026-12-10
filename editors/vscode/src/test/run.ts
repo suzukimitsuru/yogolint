@@ -18,6 +18,7 @@ async function main(): Promise<void> {
   fs.mkdirSync(path.join(workspace, "src"));
   fs.mkdirSync(path.join(workspace, ".vscode"));
   fs.writeFileSync(path.join(workspace, "src", "lib.rs"), "fn load() {}\n");
+  fs.writeFileSync(path.join(workspace, "src", "view.tsx"), "export function OrderView() {\n  const orderMgr = 1;\n  return <div>{orderMgr}</div>;\n}\n");
   fs.writeFileSync(path.join(workspace, ".vscode", "settings.json"), JSON.stringify({ "yogolint.path": server }));
   try {
     await runTests({

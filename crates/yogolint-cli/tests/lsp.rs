@@ -205,6 +205,29 @@ fn reports_open_document_with_utf16_ranges_and_rechecks_changes() {
 }
 
 #[test]
+fn reports_typescript_documents() {
+    let directory = project(&[("src/order.ts", ""), ("src/view.tsx", "")]);
+    let typescript_uri = uri(&directory.path().join("src/order.ts"));
+    let tsx_uri = uri(&directory.path().join("src/view.tsx"));
+    let mut client = Client::start(directory.path());
+
+    client.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": typescript_uri, "languageId": "typescript", "version": 1,
+            "text": "export class OrderMgr {}\n" } }),
+    );
+    assert_eq!(codes(&client.diagnostics(&typescript_uri)), ["denied-word"]);
+    // 大文字で始まる関数はコンポーネントとして型の規則で検査する(先頭語の品詞を問わない)
+    client.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": tsx_uri, "languageId": "typescriptreact", "version": 1,
+            "text": "export function OrderView() {\n  return <div />;\n}\n" } }),
+    );
+    assert!(client.diagnostics(&tsx_uri).is_empty());
+    client.shut_down();
+}
+
+#[test]
 fn baseline_findings_are_information() {
     let directory = project(&[("src/lib.rs", "struct OrderMgr;\n")]);
     let output = Command::new(env!("CARGO_BIN_EXE_yogolint"))
