@@ -2,7 +2,7 @@
 
 版の付け方は [Semantic Versioning](https://semver.org/lang/ja/) に従う。0.x の間は、設定・辞書の書き方や規則名が版ごとに変わりうる。
 
-## 未公開
+## 0.5.0(2026年12月10日)
 
 - TypeScript に対応した(`.ts`・`.mts`・`.cts` と `.tsx`)。設定 `languages` の名前は `typescript` で、既定の `languages` に加えた。大文字で始まる関数(コンポーネント)は型として、getter・setter はフィールドとして検査する。コンストラクタ・`override`・オブジェクトリテラルのメソッド・`declare` の中・多重定義のシグネチャは、名前が外部で決まるので検査しない
 - VSCode 拡張が TypeScript と TypeScript React の文書も検査する
