@@ -10,7 +10,7 @@ Nov 20, 2026 · @鈴木 充
 
 - 対象: 関数・メソッド・クラス・インタフェース・型・変数・フィールド・引数・定数の**定義箇所**。
 - 対象外: 参照箇所(外部ライブラリの名前を含む)、コメント、文字列リテラル。これらはcspellに任せる。
-- 最小構成(第1段階)の言語: Rust のみ(yogolint 自身を検査できる)。第2段階で TypeScript、Python、Java を足す(TypeScript は 0.5.0)。他の言語はクエリファイルを足して増やす。
+- 最小構成(第1段階)の言語: Rust のみ(yogolint 自身を検査できる)。第2段階で TypeScript、Python、Java を足す(TypeScript は 0.5.0。Python は作ったが未公開)。他の言語はクエリファイルを足して増やす。
 
 前段に置く命名規則lint(ここで書式は保証済みとみなす):
 
@@ -879,7 +879,7 @@ create と new、init と initialize はどちらを正にするか組織ごと�
 | 2 | baseline と `--diff`(今ある違反を記録し、新しい違反・変更した定義だけを報告する) | 0.3.0 | 公開(2026年12月3日) |
 | 3 | SARIF 出力(GitHub のコードスキャンに載せる) | 0.3.0 | 公開(2026年12月3日) |
 | 4 | 言語サーバー(`yogolint lsp`)と VSCode 拡張 | 0.4.0 | 公開(2026年12月3日) |
-| 5 | TypeScript・Python・Java(1言語ずつ) | 0.5.0〜 | TypeScript を公開(0.5.0、2026年12月10日)。Python・Java は未着手 |
+| 5 | TypeScript・Python・Java(1言語ずつ) | 0.5.0〜 | TypeScript を公開(0.5.0、2026年12月10日)。Python を作った(2026年12月11日、未公開)。Java は未着手 |
 | 6 | build-dict(cspell 用の .txt) | 随時 | |
 | 7 | 第1段階で残った課題(意味のある数字・他のクレートの型名・略語の展開先) | 随時 | |
 
@@ -1090,6 +1090,98 @@ create と new、init と initialize はどちらを正にするか組織ごと�
 
 - vuejs/core の誤検出 10 件は、teleport・appear・extends・await・unmount を名詞としてドメイン辞書に足すと全て消えた。
 - 自己検査の報告は1件増えた(`has_include`)。`has_include_patterns` に名前を変えた。
+
+### Python
+
+2026年12月11日に作った(手順5の2つ目)。まだ公開していない。
+
+- 対象のファイル: `.py`。型スタブ(`.pyi`)は外部の型を書き写したものが多いので、まだ対象にしない
+- 既定の `languages` を `["rust", "typescript", "python"]` にした
+- 文法は tree-sitter-python 0.25(crates.io の最新)。同梱の tags.scm はモジュール直下の代入を全て定数として捕捉するので使わず、`queries/python/names.scm` に全て書いた
+- Python には宣言が無い。同じ有効範囲(関数・lambda・クラス・モジュール)で同じ名前に代入し直したときは、最初の代入だけを検査する。インスタンス属性(`self.total = 0`)の有効範囲はクラス
+- 行単位の抑止コメントは `# yogolint-disable-next-line`
+
+抽出する定義:
+
+| 種別 | 定義 |
+| --- | --- |
+| function | 関数、メソッド |
+| type | クラス、型の別名(`type OrderId = int`)、大文字で始まり小文字を含む名前への代入(`JsonValue = dict[str, Any]`) |
+| value | 変数(タプルの代入を含む)、インスタンス属性(`self.order_id`)、引数、`for` と内包表記の変数、`with ... as`・`except ... as` の名前、`:=` の名前、`@property`・`@cached_property`・setter・`@computed_field` の関数、`@pytest.fixture` の関数 |
+| constant | 大文字と `_` だけの名前への代入(`MAX_RETRY`) |
+
+抽出しない定義(名前が外部で決まるもの):
+
+- 前後に `__` を付けた名前(`__init__`・`__all__`)と、前後に `_` を1つずつ付けた名前(IPython の `_repr_html_`、enum の `_missing_`)
+- メソッドの第1引数の `self`・`cls`、演算子のメソッドの相手 `other`
+- `@override` を付けたメソッド、`@overload` を付けた多重定義のシグネチャとその引数
+- unittest・pytest が名前で呼ぶ関数(`setUp`・`teardown_method`)、`pytest_` で始まるフック、pytest の組み込みのフィクスチャを受け取る引数(`monkeypatch`・`tmp_path`)
+- ファイルのように振る舞うクラスのメソッド(`io.IOBase` の `fileno`・`isatty`・`seek` など)とその引数
+- 属性を同じ名前で取り出しただけの変数(`append = result.append`)
+- import の名前と別名、`global`・`nonlocal`、`self` 以外の属性への代入、match 文のパターンの名前
+
+命名の慣習:
+
+- 関数名の先頭語は動詞か述語接頭辞にする(TypeScript と同じ)。getter は `@property` で書け、フィールドとして検査するため。PEP 8 は関数名の品詞を決めていない
+- 関数名の先頭の `decorator`・`wrapper`(デコレーターの中で包む関数)と `main`(スクリプトの入口)は許す
+- `test` で始まる関数(pytest・unittest が集めるテスト)と、route に登録する関数(`@app.route("/")`・`@router.get("/")`。名前はエンドポイントの名前で、`index` とも `create` とも書く)は、Rust のテスト関数と同じく品詞と語順を検査しない
+
+辞書:
+
+- tech 層に、flask・rich の両方に出た未知語・連結語(dataclass・datetime・dict・environ・iterable・kwarg・kwargs・mixin・py)を足した
+- nouns 層に callable(Python の型ヒントの `Callable`)と mock を足し、time・list・stream・tag に動詞の品詞を足した(`time_wrapping`・`list_commands`)
+- -er・-ers を外して辞書を引いた語(deserializer → deserialize、getters → get)は、動詞でなく名詞として扱う。動作主の名詞(serializer・tokenizer・invoker)で、全ての言語に効く
+
+計測(2026年12月11日。既定の設定、release ビルド、Apple Silicon の MacBook)。TypeScript と同じく、tech 層と規則は flask・rich で決め、辞書づくりにも規則の調整にも使わない black・pydantic を測るまで変えなかった。Python のファイルだけを測った(pydantic は Rust の pydantic-core を含む)。black・pydantic は、それぞれの `pyproject.toml` が整形・lint から外すフォルダ(black の `tests/data`・`profiling`、pydantic の `pydantic/v1`・`tests/mypy`)を `exclude` で外した。整形の試験の入力や旧版のコードで、利用者も外すため:
+
+| リポジトリ | 分野 | 版(コミット) | `.py` | 行 | 所要時間 |
+| --- | --- | --- | --- | --- | --- |
+| [flask](https://github.com/pallets/flask) | Web フレームワーク | 3.1.3(22d9247) | 83 | 17,889 | 0.18 秒 |
+| [rich](https://github.com/Textualize/rich) | 端末の表示 | v15.0.0(6ac483c) | 213 | 51,866 | 0.36 秒 |
+| [black](https://github.com/psf/black)(辞書づくりに不使用) | コードの整形 | 26.12.0(d90b523) | 70 | 30,160 | 0.31 秒 |
+| [pydantic](https://github.com/pydantic/pydantic)(辞書づくりに不使用) | データの検証 | v2.14.4(1642a81) | 375 | 161,491 | 0.97 秒 |
+
+| 項目 | flask | rich | black | pydantic |
+| --- | --- | --- | --- | --- |
+| 誤検出率(標準辞書＋ドメイン辞書、直す前) | 13.9% | 2.8% | **1.9%** | **8.9%** |
+| 報告(標準辞書だけ) | 1,406 | 1,616 | 2,092 | 18,396 |
+| 誤検出率(標準辞書だけ) | 25.0% | 30.6% | 19.9% | 19.9% |
+| 報告(標準辞書＋ドメイン辞書) | 1,231 | 1,166 | 1,714 | 16,264 |
+| **誤検出率(標準辞書＋ドメイン辞書)** | **13.9%** | **2.8%** | **1.1%** | **8.8%** |
+| ドメイン辞書の語数 | 68 | 77 | 103 | 200 |
+
+- **4つとも完成の判定(20% 以下)を満たした。** 辞書づくりに使わない black・pydantic も、直す前で 1.9%・8.9% だった。
+- 「直す前」は、black・pydantic で見つかった3つの誤り(`main`、pytest のフック、`@computed_field`)を直す前の値。辞書づくりに使わない2つの判定には、この値を使う。直す前の標準辞書だけの値は 20.4%・20.0%。
+- 分類の基準は Rust・TypeScript と同じで、方針どおりの報告を正しい検出に数えた。`is_` の無い真偽値の名前(`expand: bool`・`visible`)、動詞の名前の引数(rich の `justify`、pydantic の `include`)、略語(flask の `rv`・`bp`、`exc`・`tb`)、1文字の名前(`except ... as e`)、pydantic の検証の引数の `info` は正しい検出にした。
+- ドメイン辞書は `yogolint words --format toml` の下書きから、略語・誤字・仮の名前・文法の記号の名前(black の `lpar`・`vbar`)を消したもの。pydantic は残った 229 語のうち、出現の多い 200 語(上限)を使った。
+
+flask・rich で見つけて、black・pydantic を測る前に直したこと:
+
+- `@property` の行に注釈(`# type: ignore[override]`)があると、フィールドにならなかった
+- pytest のフィクスチャ(`def app():`)を関数として検査していた。値として検査する
+- route に登録する関数(`def hello():`)を、関数名の先頭語で報告していた
+- 組み込みのフィクスチャの引数、ファイルの作法のメソッド、`other`、属性の別名、前後に `_` を1つずつ付けた名前を抽出していた
+- deserializer・getters などの動作主の名詞を、動詞として報告していた。mock・time・list・stream・tag・callable の品詞が辞書に無かった
+
+標準辞書＋ドメイン辞書で残った誤検出(直した後。「新」は black・pydantic で見つかった区分):
+
+| 原因 | flask | rich | black | pydantic | 方針 |
+| --- | --- | --- | --- | --- | --- |
+| フレームワークに登録する関数を、出来事や役目の名前で書く(`@app.before_request def before_request()`、`@app.errorhandler(500) def internal_server_error()`、pydantic の `@field_validator` を付けた関数) | 101 | 1 | 4 | 160 | 課題。TypeScript の React のライフサイクルに近い。デコレーターから登録かどうかを決められない |
+| 新: 標準ライブラリの用語が禁止語に当たる(`sys.exc_info` に合わせた `pytest.raises(...) as exc_info`) | 7 | 0 | 7 | 756 | 課題。語でなく識別子全体で許す仕組みが要る |
+| 新: 分野の用語が避ける語に当たる(JSON Schema の `$ref`・`$defs` の ref・defs) | 0 | 0 | 0 | 448 | 課題。TypeScript の ref と同じ |
+| デコレーター・コンテキストマネージャーを返す関数を名詞で書く(Flask の `route`・`errorhandler`、`login_required`、`timer`) | 23 | 3 | 0 | 0 | 課題 |
+| 新: 名前の衝突を避ける接頭辞(pydantic の公開 API の `model_dump` など、利用者が上書きする `model_post_init`) | 0 | 0 | 0 | 72 | 課題 |
+| 分野の用語が禁止語・避ける語に当たる(Flask の `context_processor`、端末の `erase`) | 22 | 3 | 0 | 0 | 課題 |
+| 標準ライブラリ・外部の作法が決めるメソッド(dict の `setdefault`、tzinfo の `utcoffset`、click の `command`、`next = __next__`) | 12 | 3 | 2 | 0 | 課題 |
+| 関数を持つ値が動詞で終わる(`push = stack.append`、関数を返すフィクスチャ `invoke`) | 6 | 15 | 0 | 0 | 課題。TypeScript と同じく型を見ないと分からない |
+| 辞書の品詞(rich の `sunder`、black の `shutdown`・`cleanup`、ドメイン辞書に動詞として載せた `dedents`) | 0 | 5 | 5 | 0 | ドメイン辞書で直せる |
+| クラスメソッドの別のコンストラクタを名詞で書く(`Color.default()`) | 0 | 3 | 0 | 0 | 課題 |
+| 新: スクリプトの入口 `main` | 0 | 0 | 4 | 3 | 直した。関数名の先頭に許す |
+| 新: pytest のフック(`pytest_configure`) | 0 | 0 | 7 | 4 | 直した。抽出しない |
+| 新: pydantic の `@computed_field` を関数として検査する | 0 | 0 | 0 | 13 | 直した。`@property` と同じくフィールドとして検査する。pydantic の中だけで使う `@classproperty` の1件は残る |
+
+Rust・TypeScript への影響: 辞書の変更(-er の名詞、mock・time・list・stream・callable・dict・py)は全ての言語に効く。第1段階の6つと TypeScript の4つで、main ブランチと同じドメイン辞書で比べると、報告が 144 件減り 4 件増えた。減ったのは deserializer・Tokenizer・Authorizer など動作主の名詞(57 件)、`fetchMock` などの mock(48 件)、`streamText`・`listWithCounts` などの関数名(30 件)、py・callable・dict(9 件)で、全て誤検出だった。増えた4件は vuejs/core の関数の名前 `getter`・`invoker`・`replacer` で、動詞から名詞になったため関数名の先頭語で報告した。値として渡す関数で、どちらとも言えない。
 
 ## 未決事項と今後の拡張
 

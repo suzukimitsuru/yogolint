@@ -228,6 +228,21 @@ fn reports_typescript_documents() {
 }
 
 #[test]
+fn reports_python_documents() {
+    let directory = project(&[("src/order.py", "")]);
+    let python_uri = uri(&directory.path().join("src/order.py"));
+    let mut client = Client::start(directory.path());
+
+    client.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": python_uri, "languageId": "python", "version": 1,
+            "text": "class OrderMgr:\n    pass\n\n# yogolint-disable-next-line info\norder_info = 1\n" } }),
+    );
+    assert_eq!(codes(&client.diagnostics(&python_uri)), ["denied-word"]);
+    client.shut_down();
+}
+
+#[test]
 fn baseline_findings_are_information() {
     let directory = project(&[("src/lib.rs", "struct OrderMgr;\n")]);
     let output = Command::new(env!("CARGO_BIN_EXE_yogolint"))

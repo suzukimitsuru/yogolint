@@ -43,6 +43,7 @@ async function start(context: vscode.ExtensionContext): Promise<void> {
       { scheme: "file", language: "rust" },
       { scheme: "file", language: "typescript" },
       { scheme: "file", language: "typescriptreact" },
+      { scheme: "file", language: "python" },
     ],
     outputChannel: output,
   };

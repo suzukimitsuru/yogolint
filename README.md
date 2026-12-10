@@ -6,7 +6,7 @@
 
 yogolint checks whether the words in definition names (functions, types, values, constants) are in term dictionaries: denied words, synonyms to avoid, unknown words, and part-of-speech positions. It runs after a naming-convention linter and looks only at vocabulary.
 
-0.1.0 は第1段階の版(Rust のコードのみ、CLI の `check`・`words`・`dicts export`)。分野の違う6つの Rust リポジトリで、標準辞書＋ドメイン辞書での誤検出率は 0.2〜2% だった。0.5.0 から TypeScript(`.ts`・`.mts`・`.cts`・`.tsx`)も検査する。変更履歴は [CHANGELOG.md](CHANGELOG.md)。
+0.1.0 は第1段階の版(Rust のコードのみ、CLI の `check`・`words`・`dicts export`)。分野の違う6つの Rust リポジトリで、標準辞書＋ドメイン辞書での誤検出率は 0.2〜2% だった。0.5.0 から TypeScript(`.ts`・`.mts`・`.cts`・`.tsx`)、次の版から Python(`.py`)も検査する。変更履歴は [CHANGELOG.md](CHANGELOG.md)。
 
 ## 使い方
 
@@ -61,7 +61,7 @@ VSCode では、拡張 [editors/vscode](editors/vscode) が言語サーバーを
 Neovim(0.11 以上)の例:
 
 ```lua
-vim.lsp.config("yogolint", { cmd = { "yogolint", "lsp" }, filetypes = { "rust", "typescript", "typescriptreact" }, root_markers = { "yogolint.toml", ".git" } })
+vim.lsp.config("yogolint", { cmd = { "yogolint", "lsp" }, filetypes = { "rust", "typescript", "typescriptreact", "python" }, root_markers = { "yogolint.toml", ".git" } })
 vim.lsp.enable("yogolint")
 ```
 
@@ -88,7 +88,7 @@ vim.lsp.enable("yogolint")
 項目名は全て kebab-case で書く。
 
 ```toml
-languages = ["rust", "typescript"]   # 既定は対応する全ての言語。.tsx も typescript に含む
+languages = ["rust", "typescript", "python"]   # 既定は対応する全ての言語。.tsx も typescript に含む
 include = ["src/**"]
 exclude = ["**/generated/**"]
 kinds = ["function", "type", "value", "constant"]
@@ -111,7 +111,7 @@ function-noun-verb-order = "warning"
 context-words = ["flag"]
 
 # 品詞の規則は表にして、重大度と認める品詞(allow)を書ける。省いた項目は言語の慣習に従う
-# Rust の既定値は、関数名の先頭語が全ての品詞、値の名前の末尾語が名詞と前置詞。TypeScript の関数名の先頭語は動詞と述語接頭辞。
+# Rust の既定値は、関数名の先頭語が全ての品詞、値の名前の末尾語が名詞と前置詞。TypeScript・Python の関数名の先頭語は動詞と述語接頭辞。
 # Rust でも動詞で始まる名前だけにするなら:
 [rules.function-first-word-part-of-speech]
 severity = "warning"
@@ -124,7 +124,7 @@ allow = ["noun", "preposition"]   # started_at、引数の from / to
 
 品詞は verb / prefix / noun / adjective / adverb / preposition / determiner / conjunction / pronoun / interjection のいずれか。値・定数の名前がリポジトリの型名の最後の語で終われば、名詞とみなす(型 `Notify` の値 `notify`)。
 
-行単位の抑止: `// yogolint-disable-next-line mgr`(語を省くと、次の行の全ての報告を抑止する)。
+行単位の抑止: `// yogolint-disable-next-line mgr`(語を省くと、次の行の全ての報告を抑止する)。Python では `# yogolint-disable-next-line mgr` と書く。
 
 ## 構成
 
@@ -133,6 +133,7 @@ crates/yogolint-core   抽出・分割・正規化・照合(入出力なし)
   dicts/               埋め込みの標準辞書(verbs・nouns・abbrev・deny・english・tech)
   queries/rust/        tree-sitter-rust 同梱の tags.scm を補う names.scm
   queries/typescript/  tree-sitter-typescript 同梱の tags.scm を補う names.scm
+  queries/python/      Python の定義の names.scm(tree-sitter-python 同梱の tags.scm は使わない)
 crates/yogolint-cli    yogolint コマンド(言語サーバーを含む)
 editors/vscode         VSCode 拡張(yogolint lsp を起動する)
 dicts/domain.toml      このリポジトリ自身のドメイン辞書(yogo を例外として登録)

@@ -12,16 +12,18 @@ pub enum Language {
     Rust,
     TypeScript,
     Tsx,
+    Python,
 }
 
 impl Language {
-    pub const ALL: [Language; 3] = [Language::Rust, Language::TypeScript, Language::Tsx];
+    pub const ALL: [Language; 4] = [Language::Rust, Language::TypeScript, Language::Tsx, Language::Python];
 
     /// 設定 `languages` に書く名前
     pub fn name(self) -> &'static str {
         match self {
             Language::Rust => "rust",
             Language::TypeScript | Language::Tsx => "typescript",
+            Language::Python => "python",
         }
     }
 
@@ -34,6 +36,7 @@ impl Language {
             Language::Rust => &["rs"],
             Language::TypeScript => &["ts", "mts", "cts"],
             Language::Tsx => &["tsx"],
+            Language::Python => &["py"],
         }
     }
 
@@ -47,15 +50,17 @@ impl Language {
     pub fn line_comment(self) -> &'static str {
         match self {
             Language::Rust | Language::TypeScript | Language::Tsx => "//",
+            Language::Python => "#",
         }
     }
 
     /// 名前が外部で決まる定義か(定義でなく参照に当たるので検査しない)。
     /// Rust では trait 実装(`impl Trait for X`)の中のメソッド・関連型・関連定数。
-    /// TypeScript は `is_external_typescript_name` を参照。
+    /// TypeScript は `is_external_typescript_name`、Python は `is_external_python_name` を参照。
     fn is_external_name(self, name: Node, source: &str) -> bool {
         match self {
             Language::TypeScript | Language::Tsx => is_external_typescript_name(name, source),
+            Language::Python => is_external_python_name(name, source),
             Language::Rust => {
                 let Some(list) = name.parent().and_then(|item| item.parent()) else {
                     return false;
@@ -70,9 +75,24 @@ impl Language {
 
     /// テスト関数か。Rust では `#[test]`・`#[tokio::test]` などの属性が付いた関数。
     /// TypeScript のテストは `it("...", () => {})` のように名前を文字列で書くので、テスト関数は無い。
+    /// Python では pytest・unittest が集める `test` で始まる関数・メソッド(`test_parse`・`testParse`)。
+    /// Web フレームワークの route に登録する関数(`@app.route("/")`・`@router.get("/")`)も同じに扱う。
+    /// 名前はエンドポイントの名前(Flask の `url_for("index")`)で、`index` とも `create` とも書くため
     fn is_test_function(self, name: Node, source: &str) -> bool {
         match self {
             Language::TypeScript | Language::Tsx => false,
+            Language::Python => {
+                let text = &source[name.byte_range()];
+                let Some(function) = name.parent().filter(|parent| parent.kind() == "function_definition") else {
+                    return false;
+                };
+                let test = text.strip_prefix("test").is_some_and(|rest| {
+                    rest.is_empty()
+                        || rest.starts_with('_')
+                        || rest.starts_with(|letter: char| letter.is_ascii_uppercase())
+                });
+                test || python_decorators(function, source).any(is_route_decorator)
+            }
             Language::Rust => {
                 let Some(item) = name.parent().filter(|item| item.kind() == "function_item") else {
                     return false;
@@ -107,11 +127,42 @@ impl Language {
         }
     }
 
+    /// 名前の有効範囲(その節点の開始位置)。宣言の無い言語(Python)で、代入し直した名前を1度だけ検査するのに使う。
+    /// 宣言のある言語は None。Python では、名前を囲む関数・lambda・クラス・モジュール。
+    /// インスタンス属性(`self.total = 0`)はクラス。関数名・クラス名は、それを囲む側の有効範囲に属する
+    fn definition_scope(self, name: Node) -> Option<usize> {
+        if self != Language::Python {
+            return None;
+        }
+        let parent = name.parent()?;
+        let instance_attribute = parent.kind() == "attribute";
+        let defines_itself = matches!(parent.kind(), "function_definition" | "class_definition")
+            && parent.child_by_field_name("name") == Some(name);
+        let mut node = if defines_itself { parent.parent() } else { Some(parent) };
+        while let Some(current) = node {
+            let scope = if instance_attribute {
+                current.kind() == "class_definition"
+            } else {
+                matches!(
+                    current.kind(),
+                    "function_definition" | "lambda" | "class_definition" | "module"
+                )
+            };
+            if scope {
+                return Some(current.start_byte());
+            }
+            node = current.parent();
+        }
+        // クラスの外の self.x は、ファイル全体を有効範囲とする
+        Some(0)
+    }
+
     fn grammar(self) -> tree_sitter::Language {
         match self {
             Language::Rust => tree_sitter_rust::LANGUAGE.into(),
             Language::TypeScript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
             Language::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
+            Language::Python => tree_sitter_python::LANGUAGE.into(),
         }
     }
 
@@ -131,6 +182,8 @@ impl Language {
                     include_str!("../queries/typescript/names.scm")
                 )
             }
+            // 同梱の tags.scm はモジュール直下の代入を全て定数として捕捉するので使わない
+            Language::Python => include_str!("../queries/python/names.scm").to_string(),
         }
     }
 }
@@ -185,6 +238,17 @@ impl Language {
                 function_head_pos: &["verb", "prefix"],
                 function_head_words: &[],
                 standard_terms: &[("next", &["noun"])],
+                type_ending_pos: &["noun"],
+                value_ending_pos: &["noun", "preposition"],
+                constant_ending_pos: &["noun"],
+            },
+            // getter は `@property` で書け(フィールドとして検査する)、関数名は動詞か述語接頭辞で始める
+            // (PEP 8 は関数名の品詞を決めていない)。デコレーターの中で包む関数は `decorator`・`wrapper`、
+            // スクリプトの入口は `main` と書く(`if __name__ == "__main__": main()`)
+            Language::Python => NamingConvention {
+                function_head_pos: &["verb", "prefix"],
+                function_head_words: &["decorator", "wrapper", "main"],
+                standard_terms: &[],
                 type_ending_pos: &["noun"],
                 value_ending_pos: &["noun", "preposition"],
                 constant_ending_pos: &["noun"],
@@ -260,8 +324,8 @@ impl Extractor {
             first_error: root.has_error().then(|| first_error(root)).flatten(),
             ..Default::default()
         };
-        // 名前ノードの開始位置 → (パターン番号, 定義)
-        let mut found: HashMap<usize, (usize, Definition)> = HashMap::new();
+        // 名前ノードの開始位置 → (パターン番号, 定義, 名前の有効範囲)
+        let mut found: HashMap<usize, (usize, Definition, Option<usize>)> = HashMap::new();
         let mut skipped: HashMap<usize, ()> = HashMap::new();
         let mut cursor = QueryCursor::new();
         let mut matches = cursor.matches(&self.query, root, source.as_bytes());
@@ -297,15 +361,26 @@ impl Extractor {
                 is_test: kind == Kind::Function && self.language.is_test_function(node, source),
             };
             let pattern = found_match.pattern_index;
+            let scope = self.language.definition_scope(node);
             match found.get(&definition.start_byte) {
-                Some((existing, _)) if *existing <= pattern => {}
+                Some((existing, _, _)) if *existing <= pattern => {}
                 _ => {
-                    found.insert(definition.start_byte, (pattern, definition));
+                    found.insert(definition.start_byte, (pattern, definition, scope));
                 }
             }
         }
-        let mut definitions: Vec<Definition> = found.into_values().map(|(_, definition)| definition).collect();
-        definitions.sort_by_key(|definition| definition.start_byte);
+        let mut found: Vec<(Definition, Option<usize>)> = found
+            .into_values()
+            .map(|(_, definition, scope)| (definition, scope))
+            .collect();
+        found.sort_by_key(|(definition, _)| definition.start_byte);
+        // 宣言の無い言語(Python)では、同じ有効範囲で同じ名前に代入し直すたびに捕捉するので、最初の1件だけを残す
+        let mut seen = std::collections::HashSet::new();
+        let definitions: Vec<Definition> = found
+            .into_iter()
+            .filter(|(definition, scope)| scope.is_none_or(|scope| seen.insert((scope, definition.name.clone()))))
+            .map(|(definition, _)| definition)
+            .collect();
         extraction.definitions = definitions;
         extraction.skipped_in_error = skipped.len();
         extraction
@@ -379,6 +454,195 @@ fn is_overload_signature(node: Node, source: &str) -> bool {
     }
     false
 }
+
+/// Python で名前が外部で決まる定義か。
+/// - 前後に `__` の付いた名前(`__init__`・`__eq__`・`__all__`)。言語が決める
+/// - メソッドの第1引数の慣習の名前 `self`・`cls`
+/// - pytest の組み込みのフィクスチャを受け取る引数(`monkeypatch`・`tmp_path`・`capsys`)。名前は pytest が決める
+/// - `@override` を付けたメソッドの名前(基底クラスが名前を決める)
+/// - `@overload` を付けた多重定義のシグネチャとその引数。名前は実装の側で検査する
+/// - 前後に `_` を1つずつ付けた名前、unittest・pytest の準備と後片付けの関数(`setUp`)、
+///   pytest のフック(`pytest_configure`)、ファイルのように振る舞うクラスのメソッド(`fileno`・`isatty`)、
+///   演算子のメソッドの相手 `other`
+/// - 属性を同じ名前で取り出しただけの変数(`append = result.append`)。名前は属性の側で決まる
+fn is_external_python_name(name: Node, source: &str) -> bool {
+    let text = &source[name.byte_range()];
+    if text.len() > 4 && text.starts_with("__") && text.ends_with("__") {
+        return true;
+    }
+    // 前後に `_` を1つずつ付けた名前(IPython の `_repr_html_`、enum の `_missing_`)。ライブラリが決める
+    if text.len() > 2 && text.starts_with('_') && text.ends_with('_') && !text.starts_with("__") {
+        return true;
+    }
+    let Some(parent) = name.parent() else {
+        return false;
+    };
+    // 代入の左辺(`append = ...`、`self.write = ...`)
+    let target = if parent.kind() == "attribute" { parent } else { name };
+    if let Some(assignment) = target.parent().filter(|node| node.kind() == "assignment")
+        && assignment.child_by_field_name("left") == Some(target)
+    {
+        let attribute = assignment
+            .child_by_field_name("right")
+            .filter(|right| right.kind() == "attribute")
+            .and_then(|right| right.child_by_field_name("attribute"));
+        if attribute.is_some_and(|attribute| &source[attribute.byte_range()] == text) {
+            return true;
+        }
+    }
+    let parameter = matches!(
+        parent.kind(),
+        "parameters" | "typed_parameter" | "default_parameter" | "typed_default_parameter"
+    );
+    if parameter && (matches!(text, "self" | "cls") || BUILTIN_FIXTURES.contains(&text)) {
+        return true;
+    }
+    // 名前を持つ関数(関数名そのもの、または引数の名前)
+    let mut node = Some(parent);
+    let function = loop {
+        match node {
+            Some(current) if current.kind() == "function_definition" => break current,
+            Some(current) if matches!(current.kind(), "class_definition" | "lambda" | "block" | "module") => {
+                return false;
+            }
+            Some(current) => node = current.parent(),
+            None => return false,
+        }
+    };
+    let decorated = |wanted: &str| {
+        python_decorators(function, source).any(|decorator| decorator.rsplit('.').next() == Some(wanted))
+    };
+    let is_function_name = function.child_by_field_name("name") == Some(name);
+    let in_class = function
+        .parent()
+        .and_then(|parent| {
+            if parent.kind() == "decorated_definition" {
+                parent.parent()
+            } else {
+                Some(parent)
+            }
+        })
+        .and_then(|block| block.parent())
+        .is_some_and(|parent| parent.kind() == "class_definition");
+    if is_function_name {
+        return decorated("override")
+            || decorated("overload")
+            || PYTHON_HOOK_FUNCTIONS.contains(&text)
+            || text.starts_with("pytest_")
+            || (in_class && PYTHON_PROTOCOL_METHODS.contains(&text));
+    }
+    // 演算子のメソッドの相手(`def __eq__(self, other)`)と、ファイルの作法のメソッドの引数(`seek(offset, whence)`)
+    let function_name = function
+        .child_by_field_name("name")
+        .map(|name| &source[name.byte_range()]);
+    let special_method =
+        function_name.is_some_and(|name| name.len() > 4 && name.starts_with("__") && name.ends_with("__"));
+    let protocol = in_class && function_name.is_some_and(|name| PYTHON_PROTOCOL_METHODS.contains(&name));
+    decorated("overload") || (parameter && ((text == "other" && special_method) || protocol))
+}
+
+/// 関数に付いたデコレーター。`@` と呼び出しの引数と注釈を除いた名前(`app.route`・`functools.cache`)
+fn python_decorators<'a>(function: Node<'a>, source: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+    let definition = function
+        .parent()
+        .filter(|parent| parent.kind() == "decorated_definition");
+    let mut decorators = Vec::new();
+    if let Some(definition) = definition {
+        let mut cursor = definition.walk();
+        for child in definition.children(&mut cursor) {
+            if child.kind() == "decorator" {
+                decorators.push(child);
+            }
+        }
+    }
+    decorators.into_iter().map(move |decorator| {
+        let text = source[decorator.byte_range()].trim_start_matches('@').trim_start();
+        let end = text
+            .find(|letter: char| !(letter.is_alphanumeric() || letter == '_' || letter == '.'))
+            .unwrap_or(text.len());
+        &text[..end]
+    })
+}
+
+/// Web フレームワークの route に登録するデコレーター(Flask・FastAPI・Quart・Sanic の `@app.route`・`@router.get`)
+fn is_route_decorator(decorator: &str) -> bool {
+    decorator.split_once('.').is_some_and(|_| {
+        let last = decorator.rsplit('.').next().unwrap_or(decorator);
+        matches!(
+            last,
+            "route" | "get" | "post" | "put" | "patch" | "delete" | "head" | "options" | "websocket"
+        )
+    })
+}
+
+/// unittest・pytest が名前で呼ぶ準備と後片付けの関数。ほかに `pytest_` で始まる pytest のフック(`pytest_configure`)
+const PYTHON_HOOK_FUNCTIONS: &[&str] = &[
+    "setUp",
+    "tearDown",
+    "setUpClass",
+    "tearDownClass",
+    "setUpModule",
+    "tearDownModule",
+    "asyncSetUp",
+    "asyncTearDown",
+    "setup_method",
+    "teardown_method",
+    "setup_class",
+    "teardown_class",
+    "setup_module",
+    "teardown_module",
+    "setup_function",
+    "teardown_function",
+];
+
+/// ファイルのように振る舞うクラスが持つメソッド(io.IOBase の名前)。呼ぶ側が名前を決める
+const PYTHON_PROTOCOL_METHODS: &[&str] = &[
+    "close",
+    "closed",
+    "detach",
+    "fileno",
+    "flush",
+    "isatty",
+    "read",
+    "read1",
+    "readable",
+    "readall",
+    "readinto",
+    "readinto1",
+    "readline",
+    "readlines",
+    "seek",
+    "seekable",
+    "tell",
+    "truncate",
+    "writable",
+    "write",
+    "writelines",
+];
+
+/// pytest の組み込みのフィクスチャ。テスト関数・フィクスチャは、この名前の引数で受け取る
+const BUILTIN_FIXTURES: &[&str] = &[
+    "cache",
+    "capfd",
+    "capfdbinary",
+    "caplog",
+    "capsys",
+    "capsysbinary",
+    "doctest_namespace",
+    "monkeypatch",
+    "pytestconfig",
+    "pytester",
+    "record_property",
+    "record_testsuite_property",
+    "record_xml_attribute",
+    "recwarn",
+    "request",
+    "testdir",
+    "tmp_path",
+    "tmp_path_factory",
+    "tmpdir",
+    "tmpdir_factory",
+];
 
 /// `#[test]`・`#[tokio::test]`・`#[test_case(..)]` のように、属性の最後の名前が test で始まるか。
 /// `#[cfg(test)]` は含めない。
@@ -589,6 +853,196 @@ class Reader { read(size: number): void; read(): void; read(size?: number) {} }
                 ("order".to_string(), Kind::Value)
             ]
         );
+    }
+
+    fn python_definitions(source: &str) -> Vec<(String, Kind, bool)> {
+        let mut extractor = Extractor::new(Language::Python).unwrap();
+        extractor
+            .extract(source)
+            .definitions
+            .into_iter()
+            .map(|definition| (definition.name, definition.kind, definition.is_test))
+            .collect()
+    }
+
+    fn python_names(source: &str) -> Vec<(String, Kind)> {
+        python_definitions(source)
+            .into_iter()
+            .map(|(name, kind, _)| (name, kind))
+            .collect()
+    }
+
+    #[test]
+    fn extracts_python_definitions() {
+        let source = r#"
+MAX_RETRY = 3
+user_name = "a"
+JsonValue = dict[str, object]
+type OrderId = int
+first_item, (second_item, third_item) = pair
+order_count = 1
+order_count = 2
+
+def fetch_user(user_id, retry_count=1, *rest_args, timeout: float = 1.0, **options):
+    for entry in entries:
+        pass
+    with open(path) as handle:
+        pass
+    try:
+        pass
+    except ValueError as caught_error:
+        pass
+    totals = [item for item in items]
+    if (match_count := len(totals)) > 0:
+        pass
+    callback = lambda event: event
+
+class OrderService(BaseService):
+    status_label: str = "open"
+
+    def __init__(self, order_repo):
+        self.order_repo = order_repo
+        self.order_repo = None
+
+    @property
+    def total_price(self):
+        return 0
+
+    @classmethod
+    def find_order(cls):
+        pass
+"#;
+        let expected = [
+            ("MAX_RETRY", Kind::Constant),
+            ("user_name", Kind::Value),
+            ("JsonValue", Kind::Type),
+            ("OrderId", Kind::Type),
+            ("first_item", Kind::Value),
+            ("second_item", Kind::Value),
+            ("third_item", Kind::Value),
+            ("order_count", Kind::Value),
+            ("fetch_user", Kind::Function),
+            ("user_id", Kind::Value),
+            ("retry_count", Kind::Value),
+            ("rest_args", Kind::Value),
+            ("timeout", Kind::Value),
+            ("options", Kind::Value),
+            ("entry", Kind::Value),
+            ("handle", Kind::Value),
+            ("caught_error", Kind::Value),
+            ("totals", Kind::Value),
+            ("item", Kind::Value),
+            ("match_count", Kind::Value),
+            ("callback", Kind::Value),
+            ("event", Kind::Value),
+            ("OrderService", Kind::Type),
+            ("status_label", Kind::Value),
+            ("order_repo", Kind::Value),
+            ("order_repo", Kind::Value),
+            ("total_price", Kind::Value),
+            ("find_order", Kind::Function),
+        ];
+        let expected: Vec<(String, Kind)> = expected.iter().map(|(name, kind)| (name.to_string(), *kind)).collect();
+        assert_eq!(python_names(source), expected);
+    }
+
+    #[test]
+    fn skips_python_names_decided_elsewhere() {
+        let source = r#"
+from typing import overload, override
+
+class Reader(Base):
+    __slots__ = ()
+    next = __next__
+
+    @overload
+    def read(self, size: int) -> bytes: ...
+    def read(self, size=-1):
+        append = self.chunks.append
+        self.write = stream.write
+
+    @override
+    def render_page(self, page_number):
+        pass
+
+    def __eq__(self, other):
+        pass
+
+    def seek(self, offset, whence=0):
+        pass
+
+    def fileno(self):
+        pass
+
+    def setUp(self):
+        pass
+
+    def _repr_html_(self):
+        pass
+
+def test_parse(monkeypatch, tmp_path):
+    pass
+
+def pytest_configure(config):
+    pass
+
+def seek(target_offset):
+    pass
+"#;
+        let found: Vec<String> = python_names(source).into_iter().map(|(name, _)| name).collect();
+        assert_eq!(
+            found,
+            [
+                "Reader",
+                "next",
+                "page_number",
+                "test_parse",
+                "config",
+                "seek",
+                "target_offset"
+            ]
+        );
+    }
+
+    #[test]
+    fn reads_python_framework_functions() {
+        let source = r#"
+@pytest.fixture
+def app():
+    pass
+
+@app.route("/")
+def index():
+    pass
+
+@router.get("/orders")
+async def order_list():
+    pass
+
+def test_creates_order():
+    pass
+
+def testing_helper():
+    pass
+
+def decorator(function):
+    pass
+"#;
+        let found = python_definitions(source);
+        let expected = [
+            ("app", Kind::Value, false),
+            ("index", Kind::Function, true),
+            ("order_list", Kind::Function, true),
+            ("test_creates_order", Kind::Function, true),
+            ("testing_helper", Kind::Function, false),
+            ("decorator", Kind::Function, false),
+            ("function", Kind::Value, false),
+        ];
+        let expected: Vec<(String, Kind, bool)> = expected
+            .iter()
+            .map(|(name, kind, test)| (name.to_string(), *kind, *test))
+            .collect();
+        assert_eq!(found, expected);
     }
 
     #[test]
