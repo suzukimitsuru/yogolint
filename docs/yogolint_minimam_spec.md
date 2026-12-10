@@ -862,7 +862,7 @@ create と new、init と initialize はどちらを正にするか組織ごと�
 公開: 第1段階を終えた版を 0.1.0 として crates.io に公開した(2026年12月2日)。同じ日に、実行ファイルの配布(GitHub Releases)も始めた。
 
 - 実行ファイル: Linux(x86_64・aarch64、glibc 2.35 以上)と macOS(Apple Silicon・Intel)。Windows(x86_64・aarch64)は第2段階の 0.2.0 から
-- 第2段階の版: 0.2.0(Windows 対応、2026年12月2日)、0.3.0(baseline・`--diff`・SARIF、2026年12月3日)、0.4.0(言語サーバーと VSCode 拡張、2026年12月3日)
+- 第2段階の版: 0.2.0(Windows 対応、2026年12月2日)、0.3.0(baseline・`--diff`・SARIF、2026年12月3日)、0.4.0(言語サーバーと VSCode 拡張、2026年12月3日)、0.5.0(TypeScript、2026年12月10日)
 - 手順: `v` で始まるタグを push すると、`.github/workflows/release.yml` が次の2つを並行して行う。説明は CHANGELOG.md のその版の節
   - crates.io への公開。載せるのはソースなので、実行ファイルのビルドを待たない
   - 実行ファイルのビルドと GitHub Release の作成。ビルドが一つでも失敗するか取り消されたら、GitHub Release を作らない(v0.2.0 で、実行機が割り当てられず取り消されたビルドの実行ファイルが欠けた GitHub Release ができたため。2026年12月2日)
@@ -879,7 +879,7 @@ create と new、init と initialize はどちらを正にするか組織ごと�
 | 2 | baseline と `--diff`(今ある違反を記録し、新しい違反・変更した定義だけを報告する) | 0.3.0 | 公開(2026年12月3日) |
 | 3 | SARIF 出力(GitHub のコードスキャンに載せる) | 0.3.0 | 公開(2026年12月3日) |
 | 4 | 言語サーバー(`yogolint lsp`)と VSCode 拡張 | 0.4.0 | 公開(2026年12月3日) |
-| 5 | TypeScript・Python・Java(1言語ずつ) | 0.5.0〜 | TypeScript を作った。0.5.0 で crates.io・GitHub Releases・Marketplace に公開する。Python・Java は未着手 |
+| 5 | TypeScript・Python・Java(1言語ずつ) | 0.5.0〜 | TypeScript を公開(0.5.0、2026年12月10日)。Python・Java は未着手 |
 | 6 | build-dict(cspell 用の .txt) | 随時 | |
 | 7 | 第1段階で残った課題(意味のある数字・他のクレートの型名・略語の展開先) | 随時 | |
 
@@ -959,12 +959,13 @@ create と new、init と initialize はどちらを正にするか組織ごと�
 - Marketplace の publisher のポリシーは、リポジトリ `suzukimitsuru/yogolint`・ワークフロー `marketplace.yml`・環境 `marketplace` を指定している。ファイル名や環境名を変えたら、ポリシーも作り直す
 - 手動実行で `check` を選ぶと、トークンの交換だけを試して公開しない(設定の確認用。最初の交換でポリシーが恒久的に有効になる)。タグを指定すれば、そのタグの VSIX を公開し直せる
 - 0.4.0 で初めて公開した(2026年12月3日)。まだ Marketplace に無い拡張の最初の版も、`--oidc` で作れた(文書には書いていなかった)。管理ページから VSIX を上げる手間は要らなかった。6 プラットフォームの VSIX を全て公開した
+- 0.5.0(2026年12月10日)では、ワークフローが公開を終えた(15:12 UTC)後もしばらく、版の一覧の問い合わせと拡張のページが 0.4.0 を返した。その間も、版を指定すれば 0.5.0 の VSIX を取得できた。後で問い合わせると 0.5.0 が載り、最終更新は 15:20 UTC だった
 - テスト: `@vscode/test-electron` で VS Code を起動し、手元でビルドした言語サーバーと話す(`npm test`。先に `cargo build -p yogolint`)。CI は ubuntu で xvfb を使って動かす
 - `@vscode/vsce` は Node.js 22.12 以上が要る(ES モジュールを require するため)。CI とリリースは Node.js 24 を使う
 
 ### TypeScript
 
-2026年12月3日に作った(手順5の1つ目。0.5.0 で公開する)。
+2026年12月3日に作った(手順5の1つ目)。0.5.0 として2026年12月10日に公開した。
 
 - 対象のファイル: `.ts`・`.mts`・`.cts`(TypeScript の文法)と `.tsx`(TSX の文法)。文法は2つでも、設定 `languages` の名前はどちらも `typescript`。JavaScript(`.js`・`.jsx`)はまだ対象にしない
 - 既定の `languages` を `["rust", "typescript"]` にした
