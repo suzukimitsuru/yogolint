@@ -210,7 +210,8 @@ impl Linter {
             .map(|(index, word)| self.judge_word(&word.text, kind, position_of(index), naming))
             .collect();
         // is・has・can・should で始まる値・定数は真偽値の名前で、末尾は状態や動作を表す
-        // (isActive、hasChildren、shouldRetry)。末尾語の品詞は検査しない
+        // (isActive、hasChildren、shouldRetry)。末尾語の品詞は検査しない。
+        // ただし is・has の後ろの動詞の原形は英語の誤りなので報告する(isTableExist)
         let predicate_name = words.len() > 1
             && matches!(kind, Kind::Value | Kind::Constant)
             && matches!(&verdicts[0], Verdict::Allowed { pos } if is_predicate_prefix(pos));
@@ -228,7 +229,11 @@ impl Linter {
                 }
                 // テスト関数の名前は文で書くので、品詞位置は検査しない
                 Verdict::Allowed { .. } if definition.is_test => {}
-                Verdict::Allowed { .. } if predicate_name && position.last => {}
+                Verdict::Allowed { pos } if predicate_name && position.last => {
+                    if let Some(finding) = self.check_verb_after_auxiliary(word, &pos, kind, &words[0], naming) {
+                        findings.push(finding);
+                    }
+                }
                 Verdict::Allowed { pos } => {
                     if let Some(finding) = self.check_part_of_speech(word, &pos, kind, position, &words, naming) {
                         findings.push(finding);
@@ -426,11 +431,7 @@ impl Linter {
             return None;
         }
         // 値・定数の名前の末尾が型名の最後の語なら、その分野の名詞として使っている(notify: Notify)
-        let type_word = matches!(kind, Kind::Value | Kind::Constant)
-            && base_forms(&word.text, &self.dictionary)
-                .iter()
-                .any(|candidate| self.type_words.contains(candidate));
-        if type_word {
+        if matches!(kind, Kind::Value | Kind::Constant) && self.is_type_word(&word.text) {
             return None;
         }
         Some(WordFinding::new(
@@ -441,6 +442,82 @@ impl Linter {
             vec![],
         ))
     }
+
+    /// 真偽値の名前で、is・has の後ろの動詞の原形を報告する(規則 value- / constant-last-word-part-of-speech)。
+    /// `isTableExist` は英語では `tableExists` か `hasTable` と書く。分詞(isEnabled、isLoading、hasChanged)、
+    /// 名詞・形容詞を兼ねる語(isOpen、isEmpty)、can・should の後ろの動詞(shouldRetry)は報告しない
+    fn check_verb_after_auxiliary(
+        &self,
+        word: &Word,
+        pos: &[String],
+        kind: Kind,
+        prefix: &Word,
+        naming: &Naming,
+    ) -> Option<WordFinding> {
+        if !AUXILIARY_PREFIXES.contains(&prefix.text.as_str()) || !is_base_form_verb(&word.text, pos) {
+            return None;
+        }
+        let (rule, allowed) = match kind {
+            Kind::Value => (Rule::ValueLastWordPartOfSpeech, &naming.value_ending),
+            Kind::Constant => (Rule::ConstantLastWordPartOfSpeech, &naming.constant_ending),
+            _ => return None,
+        };
+        // 設定で動詞を認めたとき(allow に verb)と、型名の最後の語(名詞として使っている)は報告しない
+        if pos.iter().any(|p| allowed.contains(p)) || self.is_type_word(&word.text) {
+            return None;
+        }
+        Some(WordFinding::new(
+            word,
+            rule,
+            self.severity(rule),
+            format!(
+                "{}: {} の後ろに動詞の原形を置かない。分詞・形容詞・名詞にする",
+                word.text, prefix.text
+            ),
+            vec![],
+        ))
+    }
+
+    /// リポジトリの型名の最後の語か(原形にした形も見る)
+    fn is_type_word(&self, text: &str) -> bool {
+        base_forms(text, &self.dictionary)
+            .iter()
+            .any(|candidate| self.type_words.contains(candidate))
+    }
+}
+
+/// 後ろに動詞の原形を置けない述語接頭辞(be 動詞と have)。can・should の後ろは動詞の原形が正しい
+const AUXILIARY_PREFIXES: [&str; 2] = ["is", "has"];
+
+/// 不規則な過去分詞(isHidden、hasBeen)。-ed で終わらないので、語形から分詞と分からない。
+/// 原形と同じ形の語(read・set・cut)も、分詞として読めるので含める(isRead、isSet)
+const IRREGULAR_PAST_PARTICIPLES: &str = "\
+bet broadcast burst cast cost cut forecast hit hurt input let output put read rerun reset run set shed shut \
+split spread thrust upset arisen awoken been beaten become begun bent bitten bled blown borne bought bound \
+bred broken brought built burnt caught chosen clung come crept dealt done drawn driven drunk dug eaten fallen \
+fed felt fled flown flung forbidden forgiven forgotten fought found frozen given gone got gotten grown had \
+heard held hidden hung kept knelt known laid lain led left lent lit lost made meant met mistaken outgrown \
+overcome overridden overrun overtaken overthrown overwritten paid proven quit rebuilt redone rewritten rid \
+ridden risen rung said sat seen sent sewn shaken shone shot shown shrunk slain slept slid slung sold sought \
+spent spoken spun sprung stolen stood struck strung stuck stung sung sunk swept sworn swollen swum swung taken \
+taught thought thrown told torn trodden understood undone unwound wed wept woken won worn wound woven written";
+
+/// 名詞・形容詞を兼ねない動詞の原形か(exist、teleport)。-ed・-ing で終わる語(enabled、loading、vectored)と
+/// 不規則な過去分詞(hidden)は分詞として除く。語幹が2文字以下の語(need、feed)は原形とみなす。
+/// 三人称単数の -s(exists)は原形と同じく扱う
+fn is_base_form_verb(text: &str, pos: &[String]) -> bool {
+    if pos.is_empty()
+        || !pos.iter().all(|p| p == "verb")
+        || IRREGULAR_PAST_PARTICIPLES
+            .split_whitespace()
+            .any(|participle| participle == text)
+    {
+        return false;
+    }
+    let participle = ["ed", "ing"]
+        .iter()
+        .any(|suffix| text.strip_suffix(suffix).is_some_and(|stem| stem.len() >= 3));
+    !participle
 }
 
 /// 品詞の規則が認める品詞(言語の慣習を設定で上書きしたもの)
@@ -737,6 +814,41 @@ forms = ["orders"]
             check("fn run() { let with_active = true; }"),
             vec![("active".into(), Rule::ValueLastWordPartOfSpeech, Severity::Info)]
         );
+    }
+
+    #[test]
+    fn verb_after_is_or_has_is_reported() {
+        // is・has の後ろの動詞の原形は英語の誤り(tableExists か hasTable と書く)
+        assert_eq!(
+            check("fn run() { let is_table_exist = true; let has_table_exists = true; }"),
+            vec![
+                ("exist".into(), Rule::ValueLastWordPartOfSpeech, Severity::Info),
+                ("exists".into(), Rule::ValueLastWordPartOfSpeech, Severity::Info)
+            ]
+        );
+        assert_eq!(
+            check("const IS_TABLE_EXIST: bool = true;"),
+            vec![("exist".into(), Rule::ConstantLastWordPartOfSpeech, Severity::Info)]
+        );
+        // 分詞(stopped・copied・changed・hidden)と、can・should の後ろの動詞の原形は報告しない
+        assert_eq!(
+            check(
+                "fn run() { let is_stopped = true; let is_copied = true; let has_changed = true; \
+                 let is_hidden = true; let should_exist = true; let can_exist = true; }"
+            ),
+            vec![]
+        );
+    }
+
+    #[test]
+    fn verb_after_is_follows_allowed_parts_of_speech() {
+        // 値の名前の末尾に動詞を認める設定なら、is の後ろの動詞も報告しない
+        let config =
+            Config::from_toml("[rules.value-last-word-part-of-speech]\nallow = [\"noun\", \"verb\"]\n").unwrap();
+        let findings = linter(config)
+            .check_source(Language::Rust, "fn run() { let is_table_exist = true; }")
+            .unwrap();
+        assert!(findings.is_empty(), "{findings:?}");
     }
 
     #[test]

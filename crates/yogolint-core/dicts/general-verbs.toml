@@ -124,7 +124,7 @@ severity = "warning"
 
 [[terms]]
 word = "clear"
-pos = "verb"
+pos = ["verb", "adjective"]
 definition = "中身を空にする。入れ物は残る"
 avoid = ["wipe", "purge"]
 severity = "warning"
@@ -154,13 +154,13 @@ severity = "warning"
 
 [[terms]]
 word = "open"
-pos = "verb"
+pos = ["verb", "adjective"]
 definition = "接続やハンドルを得て使える状態にする"
 pair = ["close"]
 
 [[terms]]
 word = "close"
-pos = "verb"
+pos = ["verb", "adjective"]
 definition = "接続やハンドルを閉じる"
 pair = ["open"]
 avoid = ["shut"]

@@ -25,7 +25,7 @@ pub struct Filter {
     base: PathBuf,
     languages: Vec<Language>,
     include: GlobSet,
-    has_include: bool,
+    has_include_patterns: bool,
     exclude: GlobSet,
 }
 
@@ -37,7 +37,7 @@ impl Filter {
             base: base_dir.canonicalize().unwrap_or_else(|_| base_dir.to_path_buf()),
             languages: languages.to_vec(),
             include: glob_set(&config.include)?,
-            has_include: !config.include.is_empty(),
+            has_include_patterns: !config.include.is_empty(),
             exclude: glob_set(&excluded)?,
         })
     }
@@ -57,7 +57,7 @@ impl Filter {
         if self.exclude.is_match(relative) {
             return None;
         }
-        if !explicit && self.has_include && !self.include.is_match(relative) {
+        if !explicit && self.has_include_patterns && !self.include.is_match(relative) {
             return None;
         }
         Some(language)

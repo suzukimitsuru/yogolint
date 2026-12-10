@@ -243,6 +243,10 @@ orders
   - 言語の慣習で広げる。Rust では getter をフィールド名で書き(API Guidelines の C-GETTER)、フィールド名はどの品詞でも始まりうる(`in_bounds`、`only_matching`)。コンストラクタは `new`・`empty`、コンビネータは `and_then`・`or` のように書く。そのため Rust では先頭語の品詞を問わない(既定の `allow` は全ての品詞)。名詞＋動詞の語順の規則は残す。動詞で始まる名前だけにするには、`function-first-word-part-of-speech` の `allow` を `["verb", "prefix"]` にする。
 - 末尾語は `pos: noun` にする。value種別は前置詞で終わってもよい(`started_at`、引数の `from` / `to`)。前置詞を許さないなら、`value-last-word-part-of-speech` の `allow` を `["noun"]` にする。
 - value・constant種別の名前が述語接頭辞 is / has / can / should で始まるなら、真偽値の名前とみなして末尾語の品詞を検査しない(`is_active`、`hasChildren`)。前置詞を兼ねる変換の接頭辞(to / from / as / into / with)では緩めない。
+  - ただし is・has の後ろに、名詞・形容詞を兼ねない動詞の原形が来たら報告する(`isTableExist` は英語では `tableExists` か `hasTable`)。
+  - 分詞は報告しない。-ed・-ing で終わる語(`isEnabled`・`isLoading`・`hasChanged`)と、不規則な過去分詞(`isHidden`、原形と同じ形の `isSet`・`isRead`)。
+  - can・should の後ろの動詞の原形(`shouldRetry`)は英語として正しいので報告しない。
+  - 動詞を名詞として使う分野(`isRedraw` のイベント名、`hasAwait` の構文名)は、その語を名詞としてドメイン辞書に入れれば報告しない。
 - value・constant種別の末尾語が、リポジトリの型名の最後の語と同じなら、その分野の名詞として使っているとみなして報告しない(型 `Notify` の値 `notify`、型 `Ready` の値 `ready`)。型名は、検査する全てのファイルから先に集める。型名そのものの末尾語は今までどおり検査する。
 - 名詞＋動詞の語順: 先頭語が名詞(動詞・述語接頭辞を兼ねない語)で、2語目以降に動詞(名詞を兼ねない語)があれば報告し、動詞を先頭へ移した名前を置換候補に出す(`user_delete` → `delete_user`)。名詞で始まる関数名を許した代わりに、日本語の語順(ユーザー削除)をそのまま英語にした名前を捕まえる。`to` の後ろの動詞は不定詞(`worker_to_notify`)なので数えない。
 - テスト関数(Rust では `#[test]`・`#[tokio::test]` などの属性が付いた関数)は、名前を文で書くので5規則とも検査しない。語彙の検査はする。
@@ -436,12 +440,12 @@ yogolint/
 | insert | 動詞 | 位置を指定して入れる | — | — | — |
 | delete | 動詞 | 資源そのものを消す(永続データを含む) | create | erase, destroy, kill | 警告 |
 | update | 動詞 | 既存の資源を部分的に変える | — | modify, change, edit, alter | 警告 |
-| clear | 動詞 | 中身を空にする。入れ物は残る | — | wipe, purge | 警告 |
+| clear | 動詞・形容詞 | 中身を空にする。入れ物は残る | — | wipe, purge | 警告 |
 | reset | 動詞 | 初期状態に戻す | — | reinit | 情報 |
 | init | 動詞 | 初期化して使える状態にする | dispose | initialize, setup | 警告 |
 | dispose | 動詞 | 保持している資源を解放する | init | release, free | 警告 |
-| open | 動詞 | 接続やハンドルを得て使える状態にする | close | — | — |
-| close | 動詞 | 接続やハンドルを閉じる | open | shut | 情報 |
+| open | 動詞・形容詞 | 接続やハンドルを得て使える状態にする | close | — | — |
+| close | 動詞・形容詞 | 接続やハンドルを閉じる | open | shut | 情報 |
 | start | 動詞 | 処理・タスクを開始する | stop | begin, launch | 情報 |
 | stop | 動詞 | 処理・タスクを止める | start | halt | 情報 |
 | enable | 動詞 | 機能を有効にする | disable | activate | 情報 |
@@ -566,6 +570,7 @@ create と new、init と initialize はどちらを正にするか組織ごと�
 | 値の名前の末尾語 | 名詞 | value種別は前置詞で終わってもよい。to / from / as / into / with の品詞に preposition を加えた | `started_at`、引数の `from` / `to` の慣用名(誤検出 57 件) |
 | 真偽値の名前の末尾語 | 値・定数の名前の末尾語は名詞 | is / has / can / should で始まる値・定数は、末尾語の品詞を検査しない | TypeScript の4つのリポジトリで `isActive`・`isOpen` の誤検出が計 289 件あったため。真偽値に is / has を求める方針と食い違っていた(2026年12月5日) |
 | 略語 sub | abbrev 層で sub → subtraction | deny 層の禁止語にし、名前の最後の語のときだけ報告する | `subTree`・`subQuery` の接頭辞の sub を略語として報告していたため(TypeScript の3つのリポジトリで計 64 件)。単独の sub も subtraction とは限らない(2026年12月5日) |
+| is・has の後ろの動詞 | — | 真偽値の名前でも、is・has の後ろの動詞の原形(分詞でない語)は末尾語の品詞の規則で報告する。verbs 層の open・close・clear に形容詞の品詞を足した | 真偽値の名前の例外で、typeorm の `isTableExist` など英語の誤り 37 件を見逃していたため。open などは `isOpen` の形容詞として使う(2026年12月10日) |
 | 規則名 | deny / avoid / unknown / compound / position | 「何を報告するか」を kebab-case の名詞で表す名前に改めた。deny は禁止語(`denied-word`)と禁止パターン(`denied-pattern`)に、position は関数名の先頭語と、型・値・定数の末尾語の4規則に分けた(下の対応表) | 動詞(deny・avoid)や形容詞(unknown・short)だけでは報告の中身を表さず、品詞の規則名に「品詞」が入っていなかったため。分けた規則は別々に重大度を設定できる(2026年11月27日) |
 | 規則の設定 | `unknownWord` で未知語の重大度だけを変えられる | `[rules]` で規則ごとの重大度を、品詞の規則では認める品詞(`allow`)も変えられる | 言語の慣習で緩めた規則(名詞で始まる関数名、末尾の前置詞)を、リポジトリの方針で厳しくも緩くもできるようにするため(2026年11月27日) |
 | 設定の項目名 | camelCase(`allowCompoundWords`。cspell の設定名に合わせていた) | kebab-case(`allow-compound-words`) | `[rules]` の規則名(kebab-case)と1つのファイルで混ざるため。`yogolint.toml` は cspell に読まれないので、cspell に合わせる利点が無い。未公開のうちに書き方を改めた(2026年11月27日) |
@@ -1040,6 +1045,50 @@ create と new、init と initialize はどちらを正にするか組織ごと�
 | 文法が読めない構文 | 5 | 0 | 0 | 0 | 下記 |
 
 - 文法が読めない構文: セミコロンを書かないコードで、インタフェースに `<` で始まる呼び出しシグネチャが並ぶと、tree-sitter-typescript 0.23 は構文エラーにする。hono の 5 ファイルで定義 313 件を検査できなかった(`syntax-error` の情報として報告する)。文法の版を上げて直るかは確かめていない
+
+### 真偽値の名前の直しの Rust での確認
+
+2026年12月5日、TypeScript で直した2つ(述語接頭辞で始まる真偽値の名前、接頭辞の sub)と、名詞に足した actual・expected が Rust に効くかを、第1段階の6つのリポジトリで確かめた。main ブランチ(直す前)と feat/typescript ブランチを、同じドメイン辞書で比べた。
+
+| 変化 | 件数 | 判定 |
+| --- | --- | --- |
+| テストの `expected`・`actual` の報告が消えた | 153 | 全て誤検出だった |
+| `is_enabled`・`is_readable`・`should_remove` などの報告が消えた | 31 | 全て誤検出だった |
+| 接頭辞の sub(`SubImage`・`SubMatch`・`sub_ms`)の報告が消えた | 12 | 誤検出だった |
+| `sub_permits`(引き算の略)の報告が消えた | 1 | 見逃しになった |
+| alacritty の `Sub` 演算のテスト名(`sub_wrap` など)の報告が消えた | 4 | どちらとも言えない |
+| sub が名前の最後の語として残った | 10 | 正しい検出 4(`sub`・`actual_sub`)、誤検出 6(JWT の `sub`、PNG のフィルタ名 `Sub`、標準ライブラリと同じ名前の `checked_sub` など) |
+
+消えた報告の多くを、分類のスクリプトは正しい検出に数えていた。1件ずつ判定し直した誤検出率(標準辞書＋ドメイン辞書):
+
+| | ripgrep | tokio | alacritty | image | axum | rodio |
+| --- | --- | --- | --- | --- | --- | --- |
+| 直す前 | 4.3% | 1.3% | 4.1% | 2.6% | 0.9% | 1.6% |
+| 直した後 | 0.2% | 0.9% | 2.3% | 1.4% | 0.6% | 0.7% |
+
+- 新しい誤検出は無く、所要時間も変わらなかった(0.17〜0.87 秒)。
+- 直した後の値は、スクリプトが正しい検出に数えた報告を全ては見直していない。
+
+### is・has の後ろの動詞
+
+2026年12月5日、真偽値の名前の例外で何を見逃すかを、Rust の6つと TypeScript の4つで調べた。例外を外した版と比べると、報告されなくなったのは 321 件だった。
+
+- ほとんどは自然な名前だった(`isActive`・`isLoading`・`hasChanged`・`shouldRetry`)。
+- is・has の後ろの動詞の原形が 50 件あった。37 件は英語の誤りで、全て typeorm の `isTableExist`・`isDatabaseExist` などだった(英語なら `tableExists` か `hasTable`)。13 件は、動詞を名詞として使う名前だった(alacritty の `is_redraw`、excalidraw の `isUnload`、vuejs/core の `hasAwait`・`__isTeleport`)。
+
+2026年12月10日、is・has の後ろの、名詞・形容詞を兼ねない動詞の原形を報告するようにした(上の「品詞の規則」)。
+
+- `isOpen` を報告しないよう、verbs 層の open・close・clear に形容詞の品詞を足した。
+- 同じ 10 のリポジトリで測り直した。作業用フォルダが消えていたので、リポジトリを同じコミットで取り直し、ドメイン辞書を同じ手順で作り直した(Rust は 27〜146 語)。
+
+| 変化 | 件数 | 内訳 |
+| --- | --- | --- |
+| 正しい検出が増えた | 37 | typeorm の `isTableExist` など |
+| 誤検出が増えた | 13 | vuejs/core 10、excalidraw 2、alacritty 1。いずれも動詞を名詞として使う名前 |
+| 語順の規則の報告が消えた | 11 | open・close・clear が動詞だけでなくなったため。正しい検出を失ったのは excalidraw の `polygonClose` だけ。他は誤検出か外部の名前(`endOpenTag`・`stateInterpolationClose`、標準ライブラリと同じ `env_clear`・`std_open`、WASI の `___wasi_fd_close`) |
+
+- vuejs/core の誤検出 10 件は、teleport・appear・extends・await・unmount を名詞としてドメイン辞書に足すと全て消えた。
+- 自己検査の報告は1件増えた(`has_include`)。`has_include_patterns` に名前を変えた。
 
 ## 未決事項と今後の拡張
 
