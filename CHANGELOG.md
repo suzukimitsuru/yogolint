@@ -2,6 +2,13 @@
 
 版の付け方は [Semantic Versioning](https://semver.org/lang/ja/) に従う。0.x の間は、設定・辞書の書き方や規則名が版ごとに変わりうる。
 
+## 未公開
+
+- Python に対応した(`.py`)。設定 `languages` の名前は `python` で、既定の `languages` に加えた。`@property` などはフィールド、`@pytest.fixture` の関数は値、大文字で始まる名前への代入は型の別名として検査する。`test` で始まる関数と route に登録する関数(`@app.route`)は品詞の位置を検査しない。前後に `__` を付けた名前・`self`・`@override`・`@overload`・pytest のフックなどは、名前が外部で決まるので検査しない。同じ有効範囲で代入し直した名前は1度だけ検査する
+- VSCode 拡張が Python の文書も検査する
+- -er・-ers を外して辞書を引いた語(deserializer・getters)を、動詞でなく名詞として扱うようにした。全ての言語に効く
+- 標準辞書に Python の技術用語(dict・kwargs・dataclass など)と callable・mock を足し、time・list・stream・tag に動詞の品詞を足した
+
 ## 0.5.0(2026年12月10日)
 
 - TypeScript に対応した(`.ts`・`.mts`・`.cts` と `.tsx`)。設定 `languages` の名前は `typescript` で、既定の `languages` に加えた。大文字で始まる関数(コンポーネント)は型として、getter・setter はフィールドとして検査する。コンストラクタ・`override`・オブジェクトリテラルのメソッド・`declare` の中・多重定義のシグネチャは、名前が外部で決まるので検査しない

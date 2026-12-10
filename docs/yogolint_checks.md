@@ -61,12 +61,12 @@
 
 ### 品詞の規則が認める品詞(既定値)
 
-| 規則 | Rust | TypeScript |
-| --- | --- | --- |
-| 関数名の先頭語 | 全ての品詞(実際は検査しない) | 動詞・述語接頭辞 |
-| 型名の末尾語 | 名詞 | 名詞 |
-| 値の名前の末尾語 | 名詞・前置詞 | 名詞・前置詞 |
-| 定数名の末尾語 | 名詞 | 名詞 |
+| 規則 | Rust | TypeScript | Python |
+| --- | --- | --- | --- |
+| 関数名の先頭語 | 全ての品詞(実際は検査しない) | 動詞・述語接頭辞 | 動詞・述語接頭辞 |
+| 型名の末尾語 | 名詞 | 名詞 | 名詞 |
+| 値の名前の末尾語 | 名詞・前置詞 | 名詞・前置詞 | 名詞・前置詞 |
+| 定数名の末尾語 | 名詞 | 名詞 | 名詞 |
 
 設定 `[rules.<規則>]` の `allow` で変えられる。
 
@@ -94,6 +94,15 @@
 | TypeScript | オブジェクトリテラルのメソッド(`{ activate() {} }`) | 受け取る側が名前を決める |
 | TypeScript | `declare` の中 | 外部のライブラリや大域の宣言を書き写したもの |
 | TypeScript | 多重定義のシグネチャとその引数 | 実装の側で 1 回だけ検査する |
+| Python | 前後に `__` を付けた名前(`__init__`・`__all__`)と、前後に `_` を1つずつ付けた名前(`_repr_html_`・`_missing_`) | 言語・ライブラリが決める名前 |
+| Python | メソッドの第1引数の `self`・`cls` | 言語の慣習の名前 |
+| Python | `@override` を付けたメソッド | 基底クラスが名前を決める |
+| Python | `@overload` を付けた多重定義のシグネチャとその引数 | 実装の側で 1 回だけ検査する |
+| Python | unittest・pytest が名前で呼ぶ関数(`setUp`・`teardown_method`)と、`pytest_` で始まる pytest のフック(`pytest_configure`) | テストの枠組みが名前を決める |
+| Python | pytest の組み込みのフィクスチャを受け取る引数(`monkeypatch`・`tmp_path`・`capsys` など 20 個) | pytest が名前を決める |
+| Python | ファイルのように振る舞うクラスのメソッド(`io.IOBase` の `fileno`・`isatty`・`readline`・`seek` など 21 個)とその引数 | 呼ぶ側が名前を決める |
+| Python | 演算子のメソッドの相手 `other`(`def __eq__(self, other)`) | データモデルの慣習の名前 |
+| Python | 属性を同じ名前で取り出しただけの変数(`append = result.append`、`self.write = file.write`) | 名前は属性の側で決まる |
 
 #### 一部だけ抽出する分割代入
 
@@ -111,8 +120,13 @@
 | Rust | パターンの中の名前: `if let Some(x)`、`match` の腕、構造体のパターン(`let Wrapper { value: v }`) |
 | TypeScript | 名前空間(`namespace`)、型引数、import の名前と別名、ラベル |
 | TypeScript | オブジェクトリテラルのキー(`{ retryCount: 1 }`)、引数の分割代入(`function f({ id })`) |
+| Python | import の名前と別名、`global`・`nonlocal`、クラスの属性への代入(`self.x` 以外の `obj.x = 1`)、辞書のキー、match 文のパターンの名前 |
 
-`let (a, b)`・`for` の変数・クロージャの引数は検査する。
+`let (a, b)`・`for` の変数・クロージャの引数は検査する。Python のタプルの代入(`first, second = pair`)・`for` と内包表記の変数・`with ... as`・`except ... as`・`:=`・lambda の引数も検査する。
+
+#### 代入し直した名前
+
+Python には宣言が無いので、同じ有効範囲(関数・lambda・クラス・モジュール)で同じ名前に代入し直したときは、最初の代入だけを検査する。インスタンス属性(`self.total = 0`)の有効範囲はクラス。
 
 #### 構文エラーの中の定義
 
@@ -143,6 +157,8 @@
 | Rust の関数名の先頭の `new` | 避ける同義語(new → create)と品詞 | Rust のコンストラクタの慣習 |
 | Rust の標準の用語: drop・clone・acquire・release・store・seek・display と変化形 | 避ける同義語 | 標準ライブラリでは別の意味(Drop はデストラクタ、Ordering::Release など) |
 | TypeScript の標準の用語: next | 品詞(辞書では形容詞だが、名詞として扱う) | ミドルウェアが次を呼ぶ関数の引数は `next` と書く(Express・Koa・Hono) |
+| Python の関数名の先頭の `decorator`・`wrapper`・`main` | 品詞 | デコレーターの中で包む関数と、スクリプトの入口の慣習 |
+| -er・-ers を外して辞書を引いた語(deserializer → deserialize、getters → get) | 品詞(動詞でなく名詞とする) | 動作主の名詞。全ての言語に効く |
 | 語そのものが english 層以外の許可層にある | 原形にした形での禁止語・避ける同義語 | string を str、args を arg と誤って原形にしない |
 | 避ける同義語の正規の語が動詞・述語接頭辞(retrieve → get、new → create) | 関数名の先頭語でない位置での避ける同義語 | 動詞の言い換えは、動詞を置く位置でだけ意味がある |
 | 禁止語の `position`・`kinds` が合わない(data は末尾だけ、manager は型名の末尾だけ、do・handle は関数名の先頭だけ、str は先頭だけ、sub は末尾だけ) | 禁止語 | 雑音になる位置だけで禁止する。`subTree` の sub は接頭辞 |
@@ -160,6 +176,11 @@
 | 値・定数の名前の末尾語が、リポジトリの型名の最後の語と同じ(`notify: Notify`、`ready: Ready`) | 値・定数の末尾語の品詞 | その分野の名詞として使っている。型名はリポジトリの中の定義からだけ集める |
 | テスト関数(Rust の `#[test]`・`#[tokio::test]` など) | 品詞と語順の 5 規則(語彙は検査する) | テスト名は文で書く(`returns_none_when_empty`)。TypeScript のテストは名前を文字列で書くので、テスト関数は無い |
 | TypeScript で大文字で始まる関数(React のコンポーネント、コンストラクタ関数) | 関数名の先頭語の品詞(型として末尾語を検査する) | 名前は名詞句 |
+| Python の `test` で始まる関数(`test_parse`・`testParse`) | 品詞と語順の 5 規則(語彙は検査する) | pytest・unittest が集めるテスト。名前は文で書く |
+| Python の route に登録する関数(`@app.route("/")`・`@router.get("/")`) | 品詞と語順の 5 規則(語彙は検査する) | 名前はエンドポイントの名前(Flask の `url_for("index")`)で、`index` とも `create` とも書く |
+| Python の `@property`・`@cached_property`・setter・`@computed_field` の関数 | 関数名の先頭語の品詞(フィールドとして末尾語を検査する) | 属性として読む |
+| Python の `@pytest.fixture` の関数 | 関数名の先頭語の品詞(値として末尾語を検査する) | 名前は渡す値の名前(`def app():`) |
+| Python で大文字で始まる名前への代入(`JsonValue = dict[str, Any]`) | 値の末尾語の品詞(型として末尾語を検査する) | 型の別名 |
 | 品詞の分からない語(`ignore-words` の語、1 文字の許可語) | 品詞 | 判定できない |
 | 語順で、先頭語が動詞・述語接頭辞を兼ねる、または後ろの語が名詞を兼ねる(`start`・`cache`) | 語順 | 名詞＋動詞と決められない |
 | 語順で、`to` の後ろの動詞(`worker_to_notify`) | 語順 | 不定詞 |
@@ -168,7 +189,7 @@
 
 | 方法 | 働き |
 | --- | --- |
-| `// yogolint-disable-next-line [語]` | 次の行の報告を抑える。語を書けばその語だけ |
+| `// yogolint-disable-next-line [語]`(Python は `#`) | 次の行の報告を抑える。語を書けばその語だけ |
 | `yogolint baseline` と設定の `baseline` | 記録した違反を報告しない |
 | `yogolint check --diff <ref>` | 変更した定義だけを検査する |
 | 設定 `[rules]` で重大度を `none` | その規則を報告しない |

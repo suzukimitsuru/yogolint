@@ -20,6 +20,16 @@ pos = "noun"
 word = "action"
 pos = "noun"
 
+# テストの代役(a mock)。作る動作(mock the client)と、名前の頭(mock_client)の形容詞にも使う
+[[terms]]
+word = "mock"
+pos = ["noun", "verb", "adjective"]
+
+# Python の型ヒントの Callable のように、呼び出せるもの(a callable)を名詞として使う
+[[terms]]
+word = "callable"
+pos = ["noun", "adjective"]
+
 [[terms]]
 word = "address"
 pos = "noun"
@@ -574,7 +584,7 @@ pos = "noun"
 
 [[terms]]
 word = "list"
-pos = "noun"
+pos = ["noun", "verb"]
 
 [[terms]]
 word = "listener"
@@ -1042,7 +1052,7 @@ pos = "noun"
 
 [[terms]]
 word = "stream"
-pos = "noun"
+pos = ["noun", "verb"]
 
 [[terms]]
 word = "string"
@@ -1086,7 +1096,7 @@ pos = "noun"
 
 [[terms]]
 word = "tag"
-pos = "noun"
+pos = ["noun", "verb"]
 
 [[terms]]
 word = "target"
@@ -1122,7 +1132,7 @@ pos = "noun"
 
 [[terms]]
 word = "time"
-pos = "noun"
+pos = ["noun", "verb"]
 
 [[terms]]
 word = "timeout"

@@ -1,6 +1,7 @@
 # yogolint 標準辞書: 技術用語(tech 層)。一般の英語辞書に無いが、分野を問わずコードで使う語。
 # 4つのリポジトリ(ripgrep・tokio・alacritty・image)のうち2つ以上に出た未知語から、略語でないものを選んだ。
 # Web・TypeScript の語は、hono・excalidraw の両方に出た未知語から選んだ。
+# Python の語は、flask・rich の両方に出た未知語・連結語から選んだ。
 # 略語(ret・sig・mult など)は入れない。english 層と同じく、他の層に無い語だけを許す。
 #
 # 数字込みの語(Rust の数値型、色の形式、規格名、CPU の命令セット)も持つ。識別子の数字が全てこれらの語の
@@ -24,6 +25,8 @@ noun = [
     "sse2", "ssse3", "sse41", "sse42", "avx2", "avx512", "x86", "pcre2", "gles2", "glsl3", "osc52",
     # Web・TypeScript(hono・excalidraw の両方に出た未知語から選んだ)
     "dialog", "div", "dom", "href", "iframe", "jsx", "jwt", "noop", "png", "radix", "srcdoc", "svg", "tsx", "uint",
+    # Python(flask・rich の両方に出た未知語・連結語から選んだ)。iterable は名詞(an iterable)と形容詞を兼ねる
+    "dataclass", "datetime", "dict", "environ", "iterable", "kwarg", "kwargs", "mixin", "py",
 ]
 verb = ["alloc", "concat", "deregister", "rerender", "reregister", "roundtrip", "unmount"]
-adjective = ["async", "const", "dyn", "endian", "multi", "multibyte", "multiline", "mut", "nonblocking", "ok", "peekable"]
+adjective = ["async", "const", "dyn", "endian", "iterable", "multi", "multibyte", "multiline", "mut", "nonblocking", "ok", "peekable"]

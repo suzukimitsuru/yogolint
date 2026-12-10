@@ -352,12 +352,15 @@ impl Linter {
             }
         }
 
-        // 3. 許可層
+        // 3. 許可層。-er・-ers を外して引いた動作主の名詞(getter → get、parser → parse)は名詞とする
         for candidate in &candidates {
             if let Some(allowed) = self.dictionary.allowed.get(candidate) {
-                return Verdict::Allowed {
-                    pos: allowed.pos.clone(),
+                let pos = if is_agent_noun(text, candidate) {
+                    vec!["noun".to_string()]
+                } else {
+                    allowed.pos.clone()
                 };
+                return Verdict::Allowed { pos };
             }
         }
 
@@ -484,6 +487,13 @@ impl Linter {
             .iter()
             .any(|candidate| self.type_words.contains(candidate))
     }
+}
+
+/// 語から -er・-ers を外した形(と、その e を足した形・重ねた子音を除いた形)で辞書を引いたか
+/// (getters → get、parser → parse、matcher → match)。外した形は動作主の名詞になる
+fn is_agent_noun(text: &str, candidate: &str) -> bool {
+    let stem = text.strip_suffix("ers").or_else(|| text.strip_suffix("er"));
+    stem.is_some_and(|stem| candidate.len() <= stem.len() + 1 && !candidate.ends_with("er"))
 }
 
 /// 後ろに動詞の原形を置けない述語接頭辞(be 動詞と have)。can・should の後ろは動詞の原形が正しい
@@ -849,6 +859,58 @@ forms = ["orders"]
             .check_source(Language::Rust, "fn run() { let is_table_exist = true; }")
             .unwrap();
         assert!(findings.is_empty(), "{findings:?}");
+    }
+
+    #[test]
+    fn agent_nouns_are_nouns() {
+        // -er・-ers を外して動詞を引いた語(deserializer → deserialize、getters → get)は名詞として扱う
+        assert_eq!(
+            check("struct PathDeserializer; fn run() { let order_getters = 1; let tokenizer = 2; }"),
+            vec![]
+        );
+        // 動詞のままの語(deserialize)は今までどおり報告する
+        assert_eq!(
+            check("fn run() { let order_deserialize = 1; }"),
+            vec![("deserialize".into(), Rule::ValueLastWordPartOfSpeech, Severity::Info)]
+        );
+    }
+
+    fn findings_in_python(source: &str) -> Vec<(String, String, Rule)> {
+        linter(Config::default())
+            .check_source(Language::Python, source)
+            .unwrap()
+            .into_iter()
+            .map(|finding| (finding.identifier, finding.word, finding.rule))
+            .collect()
+    }
+
+    #[test]
+    fn follows_python_conventions() {
+        assert_eq!(
+            findings_in_python("def get_order(order_id):\n    return order_id\n"),
+            vec![]
+        );
+        // 同じ有効範囲で代入し直した名前は1度だけ報告する
+        assert_eq!(
+            findings_in_python("order_info = 1\norder_info = 2\n\ndef run():\n    order_info = 3\n"),
+            vec![
+                ("order_info".into(), "info".into(), Rule::DeniedWord),
+                ("order_info".into(), "info".into(), Rule::DeniedWord)
+            ]
+        );
+        // 行コメントは # で書く
+        assert_eq!(
+            findings_in_python("# yogolint-disable-next-line info\norder_info = 1\n"),
+            vec![]
+        );
+        // 関数名は動詞で始める。テスト関数と route の関数は品詞の位置を検査しない
+        assert_eq!(
+            findings_in_python(
+                "def user_name():\n    pass\n\ndef test_user_name():\n    pass\n\n\
+                 @app.route(\"/\")\ndef order_page():\n    pass\n\ndef main():\n    pass\n"
+            ),
+            vec![("user_name".into(), "user".into(), Rule::FunctionFirstWordPartOfSpeech)]
+        );
     }
 
     #[test]
