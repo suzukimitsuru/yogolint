@@ -2,6 +2,13 @@
 
 版の付け方は [Semantic Versioning](https://semver.org/lang/ja/) に従う。0.x の間は、設定・辞書の書き方や規則名が版ごとに変わりうる。
 
+## 未公開
+
+- Java に対応した(`.java`)。設定 `languages` の名前は `java` で、既定の `languages` に加えた。属性を返すメソッドは名詞で書く(`size()`・`name()`)ので、関数名の先頭語の品詞は検査しない。型名は形容詞で終わってもよい(`Comparable`)。注釈の型(`@interface`)は品詞を検査しない。JUnit のテスト(`@Test` など)は品詞の位置を検査しない。コンストラクタ・`@Override`・無名クラスのメソッド・`static void main`・使わない値の `ignored`・`unused` は、名前が外部で決まるので検査しない
+- VSCode 拡張が Java の文書も検査する
+- テスト関数の先頭語の、関数名の先頭でだけ禁止・言い換える語(handle・do・check)を報告しないようにした。値の名前の `to` の後ろの動詞(`items_to_remove`)は品詞を検査しないようにした。全ての言語に効く
+- 標準辞書に Java の技術用語(charset・jdk・codepoint・appendable など)を足した
+
 ## 0.6.0(2026年12月11日)
 
 - Python に対応した(`.py`)。設定 `languages` の名前は `python` で、既定の `languages` に加えた。`@property` などはフィールド、`@pytest.fixture` の関数は値、大文字で始まる名前への代入は型の別名として検査する。`test` で始まる関数と route に登録する関数(`@app.route`)は品詞の位置を検査しない。前後に `__` を付けた名前・`self`・`@override`・`@overload`・pytest のフックなどは、名前が外部で決まるので検査しない。同じ有効範囲で代入し直した名前は1度だけ検査する

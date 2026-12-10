@@ -61,12 +61,12 @@
 
 ### 品詞の規則が認める品詞(既定値)
 
-| 規則 | Rust | TypeScript | Python |
-| --- | --- | --- | --- |
-| 関数名の先頭語 | 全ての品詞(実際は検査しない) | 動詞・述語接頭辞 | 動詞・述語接頭辞 |
-| 型名の末尾語 | 名詞 | 名詞 | 名詞 |
-| 値の名前の末尾語 | 名詞・前置詞 | 名詞・前置詞 | 名詞・前置詞 |
-| 定数名の末尾語 | 名詞 | 名詞 | 名詞 |
+| 規則 | Rust | TypeScript | Python | Java |
+| --- | --- | --- | --- | --- |
+| 関数名の先頭語 | 全ての品詞(実際は検査しない) | 動詞・述語接頭辞 | 動詞・述語接頭辞 | 全ての品詞(実際は検査しない) |
+| 型名の末尾語 | 名詞 | 名詞 | 名詞 | 名詞・形容詞 |
+| 値の名前の末尾語 | 名詞・前置詞 | 名詞・前置詞 | 名詞・前置詞 | 名詞・前置詞 |
+| 定数名の末尾語 | 名詞 | 名詞 | 名詞 | 名詞 |
 
 設定 `[rules.<規則>]` の `allow` で変えられる。
 
@@ -103,6 +103,10 @@
 | Python | ファイルのように振る舞うクラスのメソッド(`io.IOBase` の `fileno`・`isatty`・`readline`・`seek` など 21 個)とその引数 | 呼ぶ側が名前を決める |
 | Python | 演算子のメソッドの相手 `other`(`def __eq__(self, other)`) | データモデルの慣習の名前 |
 | Python | 属性を同じ名前で取り出しただけの変数(`append = result.append`、`self.write = file.write`) | 名前は属性の側で決まる |
+| Java | コンストラクタ | 名前はクラス名 |
+| Java | `@Override` を付けたメソッド、無名クラスのメソッド(`new Runnable() { public void run() {} }`) | 基底クラス・インタフェースが名前を決める |
+| Java | 入口の `static void main` | JVM が名前を決める |
+| Java | 使わない例外の `ignored`・`ignore`・`expected`(`catch (IOException ignored)`)と、使わない変数・引数の `ignored`・`ignore`・`unused` | IntelliJ・Error Prone が未使用の警告を外す名前 |
 
 #### 一部だけ抽出する分割代入
 
@@ -121,8 +125,9 @@
 | TypeScript | 名前空間(`namespace`)、型引数、import の名前と別名、ラベル |
 | TypeScript | オブジェクトリテラルのキー(`{ retryCount: 1 }`)、引数の分割代入(`function f({ id })`) |
 | Python | import の名前と別名、`global`・`nonlocal`、クラスの属性への代入(`self.x` 以外の `obj.x = 1`)、辞書のキー、match 文のパターンの名前 |
+| Java | パッケージ、import、型引数、ラベル、モジュール(`module-info.java`) |
 
-`let (a, b)`・`for` の変数・クロージャの引数は検査する。Python のタプルの代入(`first, second = pair`)・`for` と内包表記の変数・`with ... as`・`except ... as`・`:=`・lambda の引数も検査する。
+`let (a, b)`・`for` の変数・クロージャの引数は検査する。Python のタプルの代入(`first, second = pair`)・`for` と内包表記の変数・`with ... as`・`except ... as`・`:=`・lambda の引数も検査する。Java の拡張 for の変数・try-with-resources の変数・`catch` の引数・lambda の引数・`instanceof` とレコードのパターンの名前も検査する。
 
 #### 代入し直した名前
 
@@ -157,6 +162,7 @@ Python には宣言が無いので、同じ有効範囲(関数・lambda・クラ
 | Rust の関数名の先頭の `new` | 避ける同義語(new → create)と品詞 | Rust のコンストラクタの慣習 |
 | Rust の標準の用語: drop・clone・acquire・release・store・seek・display と変化形 | 避ける同義語 | 標準ライブラリでは別の意味(Drop はデストラクタ、Ordering::Release など) |
 | TypeScript の標準の用語: next | 品詞(辞書では形容詞だが、名詞として扱う) | ミドルウェアが次を呼ぶ関数の引数は `next` と書く(Express・Koa・Hono) |
+| Java の標準の用語: next(名詞)、increment・decrement(動詞と名詞) | 品詞 | JDK の `Iterator.next()`・`AtomicInteger.incrementAndGet()` |
 | Python の関数名の先頭の `decorator`・`wrapper`・`main` | 品詞 | デコレーターの中で包む関数と、スクリプトの入口の慣習 |
 | -er・-ers を外して辞書を引いた語(deserializer → deserialize、getters → get) | 品詞(動詞でなく名詞とする) | 動作主の名詞。全ての言語に効く |
 | 語そのものが english 層以外の許可層にある | 原形にした形での禁止語・避ける同義語 | string を str、args を arg と誤って原形にしない |
@@ -174,7 +180,12 @@ Python には宣言が無いので、同じ有効範囲(関数・lambda・クラ
 | 値の名前の末尾が前置詞(`started_at`、引数の `from`・`to`) | 値の末尾語の品詞 | 慣用の名前 |
 | **値・定数の名前が is・has・can・should で始まる(`is_active`、`hasChildren`、`shouldRetry`)** | **値・定数の末尾語の品詞。ただし is・has の後ろの、名詞・形容詞を兼ねない動詞の原形(`isTableExist`)は報告する** | **真偽値の名前で、末尾は状態や動作を表す。to・from・as・into・with(前置詞を兼ねる変換の接頭辞)では緩めない。分詞(-ed・-ing で終わる語、不規則な過去分詞 hidden・set など)と、can・should の後ろの動詞は英語として正しい。調べた結果は下の「述語接頭辞の例外の調査」** |
 | 値・定数の名前の末尾語が、リポジトリの型名の最後の語と同じ(`notify: Notify`、`ready: Ready`) | 値・定数の末尾語の品詞 | その分野の名詞として使っている。型名はリポジトリの中の定義からだけ集める |
-| テスト関数(Rust の `#[test]`・`#[tokio::test]` など) | 品詞と語順の 5 規則(語彙は検査する) | テスト名は文で書く(`returns_none_when_empty`)。TypeScript のテストは名前を文字列で書くので、テスト関数は無い |
+| テスト関数(Rust の `#[test]`・`#[tokio::test]` など) | 品詞と語順の 5 規則(語彙は検査する)。先頭語の、関数名の先頭でだけ禁止する語・言い換える語(handle・do・convert・check) | テスト名は文で書く(`returns_none_when_empty`、`handles_empty_input`)。先頭語は文の動詞。TypeScript のテストは名前を文字列で書くので、テスト関数は無い |
+| 値・定数の名前で、`to` の後ろの動詞(`items_to_remove`、`valueToFind`) | 値・定数の末尾語の品詞 | 不定詞で、目的を表す |
+| Java の関数名 | 先頭語の品詞(全ての品詞を認める) | 属性を返すメソッドは名詞句で書く(Effective Java の項目 68、JDK の `size()`・`hashCode()`、record が作る `name()`)。静的ファクトリは `of`・`from`。代わりに語順の規則で日本語の語順を捕まえる |
+| Java の型名 | 末尾語が形容詞でもよい | インタフェースを形容詞で書く(JDK の `Comparable`・`Runnable`) |
+| Java の注釈の型(`@interface`) | 型名の末尾語の品詞 | 注釈は宣言に付ける指示や条件で、動詞・前置詞で書く(JDK の `@Override`・`@SuppressWarnings`、Gson の `@Since`) |
+| Java の JUnit のテスト(`@Test`・`@ParameterizedTest`・`@RepeatedTest`・`@TestFactory`・`@TestTemplate` を付けたメソッドと、JUnit 3 の `test` で始まるメソッド) | 品詞と語順の 5 規則(語彙は検査する) | テスト名は文で書く |
 | TypeScript で大文字で始まる関数(React のコンポーネント、コンストラクタ関数) | 関数名の先頭語の品詞(型として末尾語を検査する) | 名前は名詞句 |
 | Python の `test` で始まる関数(`test_parse`・`testParse`) | 品詞と語順の 5 規則(語彙は検査する) | pytest・unittest が集めるテスト。名前は文で書く |
 | Python の route に登録する関数(`@app.route("/")`・`@router.get("/")`) | 品詞と語順の 5 規則(語彙は検査する) | 名前はエンドポイントの名前(Flask の `url_for("index")`)で、`index` とも `create` とも書く |

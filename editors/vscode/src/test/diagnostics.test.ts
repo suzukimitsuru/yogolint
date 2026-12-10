@@ -73,6 +73,16 @@ suite("yogolint", () => {
     assert.deepStrictEqual([start.line, start.character, end.line, end.character], [2, 10, 2, 13]);
   });
 
+  test("Java の文書も検査する", async () => {
+    const order = vscode.Uri.joinPath(folder(), "src", "Order.java");
+    await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(order));
+    const diagnostics = await waitFor(order, (found) => found.length > 0);
+    // 属性を返すメソッドは名詞で書ける。値の mgr は未知語
+    assert.deepStrictEqual(diagnostics.map(code), ["unknown-word"]);
+    const { start, end } = diagnostics[0].range;
+    assert.deepStrictEqual([start.line, start.character, end.line, end.character], [2, 11, 2, 14]);
+  });
+
   test("無効にすると報告を消し、有効に戻すと検査し直す", async () => {
     await addOrderMgr();
     await waitFor(source(), (found) => found.length > 0);
