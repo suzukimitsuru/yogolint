@@ -28,6 +28,7 @@
     "onLanguage:typescript",
     "onLanguage:typescriptreact",
     "onLanguage:python",
+    "onLanguage:java",
     "workspaceContains:**/yogolint.toml"
   ],
   "main": "./dist/extension.js",

@@ -13,10 +13,17 @@ pub enum Language {
     TypeScript,
     Tsx,
     Python,
+    Java,
 }
 
 impl Language {
-    pub const ALL: [Language; 4] = [Language::Rust, Language::TypeScript, Language::Tsx, Language::Python];
+    pub const ALL: [Language; 5] = [
+        Language::Rust,
+        Language::TypeScript,
+        Language::Tsx,
+        Language::Python,
+        Language::Java,
+    ];
 
     /// 設定 `languages` に書く名前
     pub fn name(self) -> &'static str {
@@ -24,6 +31,7 @@ impl Language {
             Language::Rust => "rust",
             Language::TypeScript | Language::Tsx => "typescript",
             Language::Python => "python",
+            Language::Java => "java",
         }
     }
 
@@ -37,6 +45,7 @@ impl Language {
             Language::TypeScript => &["ts", "mts", "cts"],
             Language::Tsx => &["tsx"],
             Language::Python => &["py"],
+            Language::Java => &["java"],
         }
     }
 
@@ -49,16 +58,18 @@ impl Language {
     /// 行コメントの書き出し(抑止コメントの検出に使う)
     pub fn line_comment(self) -> &'static str {
         match self {
-            Language::Rust | Language::TypeScript | Language::Tsx => "//",
+            Language::Rust | Language::TypeScript | Language::Tsx | Language::Java => "//",
             Language::Python => "#",
         }
     }
 
     /// 名前が外部で決まる定義か(定義でなく参照に当たるので検査しない)。
     /// Rust では trait 実装(`impl Trait for X`)の中のメソッド・関連型・関連定数。
-    /// TypeScript は `is_external_typescript_name`、Python は `is_external_python_name` を参照。
+    /// TypeScript は `is_external_typescript_name`、Python は `is_external_python_name`、
+    /// Java は `is_external_java_name` を参照。
     fn is_external_name(self, name: Node, source: &str) -> bool {
         match self {
+            Language::Java => is_external_java_name(name, source),
             Language::TypeScript | Language::Tsx => is_external_typescript_name(name, source),
             Language::Python => is_external_python_name(name, source),
             Language::Rust => {
@@ -78,9 +89,26 @@ impl Language {
     /// Python では pytest・unittest が集める `test` で始まる関数・メソッド(`test_parse`・`testParse`)。
     /// Web フレームワークの route に登録する関数(`@app.route("/")`・`@router.get("/")`)も同じに扱う。
     /// 名前はエンドポイントの名前(Flask の `url_for("index")`)で、`index` とも `create` とも書くため
+    /// Java では JUnit の `@Test`・`@ParameterizedTest` などを付けたメソッドと、JUnit 3 の `test` で始まるメソッド。
     fn is_test_function(self, name: Node, source: &str) -> bool {
         match self {
             Language::TypeScript | Language::Tsx => false,
+            Language::Java => {
+                let Some(method) = name.parent().filter(|parent| parent.kind() == "method_declaration") else {
+                    return false;
+                };
+                let text = &source[name.byte_range()];
+                let test_prefix = text
+                    .strip_prefix("test")
+                    .is_some_and(|rest| rest.starts_with(|letter: char| letter.is_ascii_uppercase()));
+                test_prefix
+                    || java_annotations(method, source).any(|annotation| {
+                        matches!(
+                            annotation,
+                            "Test" | "ParameterizedTest" | "RepeatedTest" | "TestFactory" | "TestTemplate"
+                        )
+                    })
+            }
             Language::Python => {
                 let text = &source[name.byte_range()];
                 let Some(function) = name.parent().filter(|parent| parent.kind() == "function_definition") else {
@@ -163,6 +191,7 @@ impl Language {
             Language::TypeScript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
             Language::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
             Language::Python => tree_sitter_python::LANGUAGE.into(),
+            Language::Java => tree_sitter_java::LANGUAGE.into(),
         }
     }
 
@@ -184,6 +213,8 @@ impl Language {
             }
             // 同梱の tags.scm はモジュール直下の代入を全て定数として捕捉するので使わない
             Language::Python => include_str!("../queries/python/names.scm").to_string(),
+            // 同梱の tags.scm はクラス・インタフェース・メソッドしか持たないので使わない
+            Language::Java => include_str!("../queries/java/names.scm").to_string(),
         }
     }
 }
@@ -253,6 +284,22 @@ impl Language {
                 value_ending_pos: &["noun", "preposition"],
                 constant_ending_pos: &["noun"],
             },
+            // 属性を返すメソッドは名詞句で書く(Effective Java の項目 68、JDK の `size()`・`hashCode()`、
+            // record が作る `name()`)。静的ファクトリは前置詞で書く(`List.of`)ので、関数名の先頭語は検査しない。
+            // JDK の用語: `Iterator.next()`、`AtomicInteger.incrementAndGet()`。
+            // インタフェースと注釈は形容詞で書く(`Comparable`・`Runnable`・`@Nullable`)
+            Language::Java => NamingConvention {
+                function_head_pos: &crate::config::PARTS_OF_SPEECH,
+                function_head_words: &[],
+                standard_terms: &[
+                    ("next", &["noun"]),
+                    ("increment", &["verb", "noun"]),
+                    ("decrement", &["verb", "noun"]),
+                ],
+                type_ending_pos: &["noun", "adjective"],
+                value_ending_pos: &["noun", "preposition"],
+                constant_ending_pos: &["noun"],
+            },
         }
     }
 }
@@ -270,6 +317,9 @@ pub struct Definition {
     pub column_byte: usize,
     /// テスト関数(`#[test]` など)か。テスト名は文で書くので、品詞位置の検査から外す
     pub is_test: bool,
+    /// Java の注釈の型(`@interface`)か。注釈は宣言に付ける指示や条件で、動詞や前置詞で書く
+    /// (JDK の `@Override`・`@SuppressWarnings`、Gson の `@Since`)ので、品詞位置の検査から外す
+    pub is_annotation: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -359,6 +409,9 @@ impl Extractor {
                 row: node.start_position().row,
                 column_byte: node.start_position().column,
                 is_test: kind == Kind::Function && self.language.is_test_function(node, source),
+                is_annotation: node
+                    .parent()
+                    .is_some_and(|parent| parent.kind() == "annotation_type_declaration"),
             };
             let pattern = found_match.pattern_index;
             let scope = self.language.definition_scope(node);
@@ -619,6 +672,69 @@ const PYTHON_PROTOCOL_METHODS: &[&str] = &[
     "write",
     "writelines",
 ];
+
+/// Java で名前が外部で決まる定義か。
+/// - `@Override` を付けたメソッド(基底クラス・インタフェースが名前を決める)
+/// - 無名クラスのメソッド(`new Runnable() { public void run() {} }`)。実装するインタフェースが名前を決める
+/// - 入口の `public static void main(String[] args)`。JVM が名前を決める
+/// - 使わない例外の `ignored`・`ignore`・`expected`(`catch (IOException ignored)`)と、使わない変数・引数の
+///   `ignored`・`ignore`・`unused`(`JsonToken unused = reader.peek();`)。IntelliJ・Error Prone が未使用の警告を外す名前
+fn is_external_java_name(name: Node, source: &str) -> bool {
+    let text = &source[name.byte_range()];
+    match name.parent().map(|parent| parent.kind()) {
+        Some("catch_formal_parameter") => return matches!(text, "ignored" | "ignore" | "expected"),
+        Some("variable_declarator" | "formal_parameter" | "resource" | "enhanced_for_statement") => {
+            return matches!(text, "ignored" | "ignore" | "unused");
+        }
+        _ => {}
+    }
+    let Some(method) = name.parent().filter(|parent| parent.kind() == "method_declaration") else {
+        return false;
+    };
+    if method.child_by_field_name("name") != Some(name) {
+        return false;
+    }
+    if java_annotations(method, source).any(|annotation| annotation == "Override") {
+        return true;
+    }
+    let anonymous = method
+        .parent()
+        .filter(|body| body.kind() == "class_body")
+        .and_then(|body| body.parent())
+        .is_some_and(|parent| parent.kind() == "object_creation_expression");
+    let entry = &source[name.byte_range()] == "main"
+        && java_modifiers(method).is_some_and(|modifiers| {
+            source[modifiers.byte_range()]
+                .split_whitespace()
+                .any(|word| word == "static")
+        });
+    anonymous || entry
+}
+
+/// 宣言の修飾子(`public static`・注釈)の節点
+fn java_modifiers(declaration: Node) -> Option<Node> {
+    let mut cursor = declaration.walk();
+    declaration
+        .children(&mut cursor)
+        .find(|child| child.kind() == "modifiers")
+}
+
+/// 宣言に付いた注釈の最後の名前(`@org.junit.Test` → `Test`)
+fn java_annotations<'a>(declaration: Node<'a>, source: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+    let mut names = Vec::new();
+    if let Some(modifiers) = java_modifiers(declaration) {
+        let mut cursor = modifiers.walk();
+        for child in modifiers.children(&mut cursor) {
+            if matches!(child.kind(), "marker_annotation" | "annotation")
+                && let Some(name) = child.child_by_field_name("name")
+            {
+                let text = &source[name.byte_range()];
+                names.push(text.rsplit('.').next().unwrap_or(text));
+            }
+        }
+    }
+    names.into_iter()
+}
 
 /// pytest の組み込みのフィクスチャ。テスト関数・フィクスチャは、この名前の引数で受け取る
 const BUILTIN_FIXTURES: &[&str] = &[
@@ -1043,6 +1159,137 @@ def decorator(function):
             .map(|(name, kind, test)| (name.to_string(), *kind, *test))
             .collect();
         assert_eq!(found, expected);
+    }
+
+    /// (名前, 種別, テスト関数か, 注釈の型か)
+    fn java_definitions(source: &str) -> Vec<(String, Kind, bool, bool)> {
+        let mut extractor = Extractor::new(Language::Java).unwrap();
+        extractor
+            .extract(source)
+            .definitions
+            .into_iter()
+            .map(|definition| {
+                (
+                    definition.name,
+                    definition.kind,
+                    definition.is_test,
+                    definition.is_annotation,
+                )
+            })
+            .collect()
+    }
+
+    fn java_names(source: &str) -> Vec<(String, Kind)> {
+        java_definitions(source)
+            .into_iter()
+            .map(|(name, kind, _, _)| (name, kind))
+            .collect()
+    }
+
+    #[test]
+    fn extracts_java_definitions() {
+        let source = r#"
+class OrderService<T> extends BaseService {
+    static final int MAX_RETRY = 3, MIN_RETRY = 1;
+    private String userName;
+    OrderService(int orderId) {}
+    void run(String label, int... restArgs) {
+        var total = 1;
+        for (String item : items) {}
+        try (var reader = open()) {} catch (IOException caught) {}
+        orders.forEach(entry -> {});
+        pairs.forEach((key, value) -> {});
+        if (shape instanceof Circle circle) {}
+    }
+}
+interface OrderRepository { int LIMIT = 1; void save(); }
+enum Status { ACTIVE; }
+record Point(int px, int py) {}
+@interface Retry { int count() default 3; }
+"#;
+        let expected = [
+            ("OrderService", Kind::Type),
+            ("MAX_RETRY", Kind::Constant),
+            ("MIN_RETRY", Kind::Constant),
+            ("userName", Kind::Value),
+            ("orderId", Kind::Value),
+            ("run", Kind::Function),
+            ("label", Kind::Value),
+            ("restArgs", Kind::Value),
+            ("total", Kind::Value),
+            ("item", Kind::Value),
+            ("reader", Kind::Value),
+            ("caught", Kind::Value),
+            ("entry", Kind::Value),
+            ("key", Kind::Value),
+            ("value", Kind::Value),
+            ("circle", Kind::Value),
+            ("OrderRepository", Kind::Type),
+            ("LIMIT", Kind::Constant),
+            ("save", Kind::Function),
+            ("Status", Kind::Type),
+            ("ACTIVE", Kind::Constant),
+            ("Point", Kind::Type),
+            ("px", Kind::Value),
+            ("py", Kind::Value),
+            ("Retry", Kind::Type),
+            ("count", Kind::Value),
+        ];
+        let expected: Vec<(String, Kind)> = expected.iter().map(|(name, kind)| (name.to_string(), *kind)).collect();
+        assert_eq!(java_names(source), expected);
+    }
+
+    #[test]
+    fn skips_java_names_decided_elsewhere() {
+        let source = r#"
+class OrderTask implements Runnable {
+    @Override
+    public void run() {}
+    @java.lang.Override
+    public String toString() { return ""; }
+    public static void main(String[] args) {
+        executor.submit(new Callable<Integer>() {
+            public Integer call() { return 1; }
+        });
+        try (var ignored = lock()) {} catch (IOException ignored) {}
+        int unused = 1;
+    }
+    void main() {}
+}
+"#;
+        let found: Vec<String> = java_names(source).into_iter().map(|(name, _)| name).collect();
+        // 静的でない main は JVM の入口でないので検査する
+        assert_eq!(found, ["OrderTask", "args", "main"]);
+    }
+
+    #[test]
+    fn reads_java_tests_and_annotations() {
+        let source = r#"
+@interface Since { double value(); }
+class OrderTest {
+    @Test void createsOrder() {}
+    @ParameterizedTest void parsesOrders(String line) {}
+    @org.junit.Test public void rejectsEmpty() {}
+    public void testCreate() {}
+    void testing() {}
+}
+"#;
+        let expected = [
+            ("Since", Kind::Type, false, true),
+            ("value", Kind::Value, false, false),
+            ("OrderTest", Kind::Type, false, false),
+            ("createsOrder", Kind::Function, true, false),
+            ("parsesOrders", Kind::Function, true, false),
+            ("line", Kind::Value, false, false),
+            ("rejectsEmpty", Kind::Function, true, false),
+            ("testCreate", Kind::Function, true, false),
+            ("testing", Kind::Function, false, false),
+        ];
+        let expected: Vec<(String, Kind, bool, bool)> = expected
+            .iter()
+            .map(|(name, kind, test, annotation)| (name.to_string(), *kind, *test, *annotation))
+            .collect();
+        assert_eq!(java_definitions(source), expected);
     }
 
     #[test]

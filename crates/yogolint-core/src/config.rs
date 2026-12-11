@@ -45,7 +45,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Config {
-            languages: vec!["rust".into(), "typescript".into(), "python".into()],
+            languages: vec!["rust".into(), "typescript".into(), "python".into(), "java".into()],
             include: vec![],
             exclude: vec![],
             kinds: vec![Kind::Function, Kind::Type, Kind::Value, Kind::Constant],

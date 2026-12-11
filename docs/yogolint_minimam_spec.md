@@ -10,7 +10,7 @@ Nov 20, 2026 · @鈴木 充
 
 - 対象: 関数・メソッド・クラス・インタフェース・型・変数・フィールド・引数・定数の**定義箇所**。
 - 対象外: 参照箇所(外部ライブラリの名前を含む)、コメント、文字列リテラル。これらはcspellに任せる。
-- 最小構成(第1段階)の言語: Rust のみ(yogolint 自身を検査できる)。第2段階で TypeScript、Python、Java を足す(TypeScript は 0.5.0、Python は 0.6.0)。他の言語はクエリファイルを足して増やす。
+- 最小構成(第1段階)の言語: Rust のみ(yogolint 自身を検査できる)。第2段階で TypeScript、Python、Java を足す(TypeScript は 0.5.0、Python は 0.6.0、Java は次の版)。他の言語はクエリファイルを足して増やす。
 
 前段に置く命名規則lint(ここで書式は保証済みとみなす):
 
@@ -879,7 +879,7 @@ create と new、init と initialize はどちらを正にするか組織ごと�
 | 2 | baseline と `--diff`(今ある違反を記録し、新しい違反・変更した定義だけを報告する) | 0.3.0 | 公開(2026年12月3日) |
 | 3 | SARIF 出力(GitHub のコードスキャンに載せる) | 0.3.0 | 公開(2026年12月3日) |
 | 4 | 言語サーバー(`yogolint lsp`)と VSCode 拡張 | 0.4.0 | 公開(2026年12月3日) |
-| 5 | TypeScript・Python・Java(1言語ずつ) | 0.5.0〜 | TypeScript を公開(0.5.0、2026年12月10日)。Python を公開(0.6.0、2026年12月11日)。Java は未着手 |
+| 5 | TypeScript・Python・Java(1言語ずつ) | 0.5.0〜 | TypeScript を公開(0.5.0、2026年12月10日)。Python を公開(0.6.0、2026年12月11日)。Java を作った(2026年12月11日、未公開) |
 | 6 | build-dict(cspell 用の .txt) | 随時 | |
 | 7 | 第1段階で残った課題(意味のある数字・他のクレートの型名・略語の展開先) | 随時 | |
 
@@ -1183,6 +1183,95 @@ flask・rich で見つけて、black・pydantic を測る前に直したこと:
 | 新: pydantic の `@computed_field` を関数として検査する | 0 | 0 | 0 | 13 | 直した。`@property` と同じくフィールドとして検査する。pydantic の中だけで使う `@classproperty` の1件は残る |
 
 Rust・TypeScript への影響: 辞書の変更(-er の名詞、mock・time・list・stream・callable・dict・py)は全ての言語に効く。第1段階の6つと TypeScript の4つで、main ブランチと同じドメイン辞書で比べると、報告が 144 件減り 4 件増えた。減ったのは deserializer・Tokenizer・Authorizer など動作主の名詞(57 件)、`fetchMock` などの mock(48 件)、`streamText`・`listWithCounts` などの関数名(30 件)、py・callable・dict(9 件)で、全て誤検出だった。増えた4件は vuejs/core の関数の名前 `getter`・`invoker`・`replacer` で、動詞から名詞になったため関数名の先頭語で報告した。値として渡す関数で、どちらとも言えない。
+
+### Java
+
+2026年12月11日に作った(手順5の3つ目)。まだ公開していない。
+
+- 対象のファイル: `.java`
+- 既定の `languages` を `["rust", "typescript", "python", "java"]` にした
+- 文法は tree-sitter-java 0.23(crates.io の最新)。同梱の tags.scm はクラス・インタフェース・メソッドしか持たないので使わず、`queries/java/names.scm` に全て書いた
+- 行単位の抑止コメントは `// yogolint-disable-next-line`
+
+抽出する定義:
+
+| 種別 | 定義 |
+| --- | --- |
+| function | メソッド |
+| type | クラス、インタフェース、enum、record、注釈の型(`@interface`) |
+| value | フィールド、ローカル変数、引数(可変長を含む)、record の成分、注釈の要素(`int count() default 3;`)、拡張 for の変数、try-with-resources の変数、`catch` の引数、lambda の引数、`instanceof` とレコードのパターンの名前 |
+| constant | enum の定数、大文字と `_` だけの名前の変数・フィールド(`static final int MAX_RETRY`、インタフェースの定数) |
+
+抽出しない定義(名前が外部で決まるもの):
+
+- コンストラクタ(名前はクラス名)
+- `@Override` を付けたメソッドと、無名クラスのメソッド(`new Runnable() { public void run() {} }`)
+- 入口の `static void main`
+- 使わない例外の `ignored`・`ignore`・`expected`(`catch (IOException ignored)`)と、使わない変数・引数の `ignored`・`ignore`・`unused`。IntelliJ・Error Prone が未使用の警告を外す名前
+- パッケージ、import、型引数、ラベル、モジュール(`module-info.java`)
+
+命名の慣習:
+
+- 関数名の先頭語は検査しない(Rust と同じ)。属性を返すメソッドは名詞句で書くため(Effective Java の項目 68、JDK の `size()`・`hashCode()`、record が作る `name()`)。静的ファクトリは前置詞で書く(`List.of`)。代わりに語順の規則で日本語の語順を捕まえる
+- 型名の末尾語は名詞か形容詞にする。インタフェースを形容詞で書くため(JDK の `Comparable`・`Runnable`)
+- 注釈の型(`@interface`)は品詞を検査しない。注釈は宣言に付ける指示や条件で、動詞・前置詞で書く(JDK の `@Override`・`@SuppressWarnings`、Gson の `@Since`)
+- JDK の用語: next は名詞(`Iterator.next()`)、increment・decrement は動詞と名詞(`AtomicInteger.incrementAndGet()`)
+- JUnit のテスト(`@Test`・`@ParameterizedTest`・`@RepeatedTest`・`@TestFactory`・`@TestTemplate` を付けたメソッドと、JUnit 3 の `test` で始まるメソッド)は、Rust のテスト関数と同じく品詞と語順を検査しない
+
+全ての言語に効く変更(jsoup・commons-lang で見つけた):
+
+- テスト関数の先頭語の、関数名の先頭でだけ禁止する語・言い換える語(handle・do・convert・check)を報告しない。テスト名は文で書き、先頭語は文の動詞(`handlesEmptyInput`、`doesNotExpandEntities`)
+- 値・定数の名前で、`to` の後ろの動詞は品詞を検査しない。不定詞で、目的を表す(`valueToFind`、`items_to_remove`)
+
+辞書:
+
+- tech 層に、jsoup・commons-lang の両方に出た未知語・連結語(accessor・appendable・behaviour・cdata・charset・codepoint・hashcode・iso・javadoc・jdk・spliterator・ssl・tls・utf と、動詞の prepend・unescape)を足した
+
+計測(2026年12月11日。既定の設定、release ビルド、Apple Silicon の MacBook)。tech 層と規則は jsoup・commons-lang で決め、辞書づくりにも規則の調整にも使わない gson・mockito を測るまで変えなかった。Java のファイルだけを測った(mockito は Kotlin のファイルを 17 個含む):
+
+| リポジトリ | 分野 | 版(コミット) | `.java` | 行 | 所要時間 |
+| --- | --- | --- | --- | --- | --- |
+| [jsoup](https://github.com/jhy/jsoup) | HTML の構文解析 | jsoup-1.24.1(5e3c284) | 216 | 65,761 | 0.40 秒 |
+| [commons-lang](https://github.com/apache/commons-lang) | 標準ライブラリの補い | rel/commons-lang-3.22.0(562de6e) | 638 | 213,292 | 0.97 秒 |
+| [gson](https://github.com/google/gson)(辞書づくりに不使用) | JSON の変換 | gson-parent-2.15.0(fcd4169) | 264 | 57,131 | 0.39 秒 |
+| [mockito](https://github.com/mockito/mockito)(辞書づくりに不使用) | テストのモック | v5.25.0(32938e6) | 1,016 | 102,838 | 0.78 秒 |
+
+| 項目 | jsoup | commons-lang | gson | mockito |
+| --- | --- | --- | --- | --- |
+| 誤検出率(標準辞書＋ドメイン辞書、直す前) | 3.1% | 0.4% | **2.4%** | **2.3%** |
+| 報告(標準辞書だけ) | 6,212 | 11,326 | 3,188 | 4,717 |
+| 誤検出率(標準辞書だけ) | 11.1% | 11.9% | 25.6% | 19.8% |
+| 報告(標準辞書＋ドメイン辞書) | 5,692 | 10,027 | 2,390 | 3,833 |
+| **誤検出率(標準辞書＋ドメイン辞書)** | **3.1%** | **0.4%** | **0.6%** | **0.8%** |
+| ドメイン辞書の語数 | 101 | 95 | 46 | 96 |
+
+- **4つとも完成の判定(20% 以下)を満たした。** 辞書づくりに使わない gson・mockito も、直す前で 2.4%・2.3% だった。
+- 「直す前」は、gson・mockito で見つかった2つの誤り(注釈の型の品詞、使わない値の `unused`・`ignored`)を直す前の値。辞書づくりに使わない2つの判定には、この値を使う。直す前の標準辞書だけの値は 26.6%・20.7%。
+- 分類の基準は Rust・TypeScript・Python と同じで、方針どおりの報告を正しい検出に数えた。形容詞・分詞で終わる値の名前(commons-lang の `fromInclusive`、jsoup の `clean`・`parsed`)、略語(jsoup の `doc`、commons-lang の `str`)、`Object object`・`obj`、予約語を避けた `clazz`、仮の名前(`foo`・`dummy`・`doSomething`)、形容詞・動詞の enum 定数(jsoup の `TagOpen`・`GET`)は正しい検出にした。
+- ドメイン辞書は `yogolint words --format toml` の下書きから、略語・誤字・仮の名前・人名・地名を消したもの。
+
+jsoup・commons-lang で見つけて、gson・mockito を測る前に直したこと:
+
+- 属性を返すメソッド(jsoup の `html()`・`text()`、commons-lang の `lastIndexOf`・`between`)を、関数名の先頭語で報告していた
+- テスト名の先頭の handles・does(`handlesFakeGzipFile`)を禁止語で報告していた
+- `valueToFind`・`toRemove` の末尾の動詞を報告していた
+- `Iterator.next()` に合わせた値の `next`、`incrementAndGet` の語順、`Comparable` などの形容詞のインタフェースを報告していた
+- 使わない例外の `catch (DOMException ignored)` を報告していた
+
+標準辞書＋ドメイン辞書で残った誤検出(直した後。「新」は gson・mockito で見つかった区分):
+
+| 原因 | jsoup | commons-lang | gson | mockito | 方針 |
+| --- | --- | --- | --- | --- | --- |
+| 分野の用語が禁止語に当たる(RFC 3986 の base URI と HTML の `<base>`、XML の processing instruction、DOM の data、CPU の processor) | 168 | 27 | 0 | 0 | 課題。Python の `context_processor` と同じ |
+| 新: ライブラリの公開 API の名前(Mockito の `doReturn`・`doThrow`) | 0 | 0 | 0 | 17 | 課題。名前は利用者に公開した API で変えられない |
+| JDK の名前の作法(`intValue`、型の変換 `intToHex`) | 0 | 10 | 12 | 3 | 課題。int は型の名前を重ねる接頭辞として禁止している |
+| 新: 形容詞で書くインタフェースの名前で値を呼ぶ(`AutoCloseable closeable`) | 0 | 1 | 0 | 11 | 課題。型を見ないと分からない |
+| Maven Failsafe の結合試験のクラス名の接尾辞 IT(`ConnectIT`) | 9 | 0 | 2 | 0 | 課題 |
+| JDK の名前を写す(`StandardCharsets.UTF_16BE` の BE) | 0 | 1 | 0 | 0 | 課題 |
+| 新: 注釈の型を動詞・前置詞で書く(Gson の `@Since`・`@Until`、Mockito の `@InjectMocks`、commons-lang の `@DiffExclude`) | 0 | 5 | 2 | 2 | 直した。注釈の型は品詞を検査しない |
+| 新: 使わない値を `unused`・`ignored` と呼ぶ(Error Prone・IntelliJ の作法。`JsonToken unused = reader.peek();`) | 2 | 3 | 42 | 55 | 直した。抽出しない |
+
+他の言語への影響: テスト関数の先頭語と、`to` の後ろの動詞の変更は全ての言語に効く。第1段階の6つ、TypeScript の4つ、Python の4つで main ブランチと同じドメイン辞書で比べると、報告が 119 件減り、増えた報告は無かった。減ったのは `to` の後ろの動詞の値(`elementsToRemove`・`items_to_remove` など 63 件)と、テスト関数・route の関数の先頭語(tokio の `handle_aborts_task_on_drop`、image の `check_references`、flask の `do_set` など 56 件)。
 
 ## 未決事項と今後の拡張
 

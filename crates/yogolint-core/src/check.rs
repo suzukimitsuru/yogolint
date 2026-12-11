@@ -219,6 +219,26 @@ impl Linter {
         for ((index, word), verdict) in words.iter().enumerate().zip(verdicts.iter().cloned()) {
             let position = position_of(index);
             match verdict {
+                Verdict::Report { rule, .. }
+                    if definition.is_test
+                        && position.first
+                        && matches!(rule, Rule::DeniedWord | Rule::AvoidedWord)
+                        && !matches!(
+                            self.judge_word(
+                                &word.text,
+                                kind,
+                                WordPosition {
+                                    first: false,
+                                    last: position.last
+                                },
+                                naming
+                            ),
+                            Verdict::Report { .. }
+                        ) =>
+                {
+                    // テスト関数の名前は文で書き、先頭語は文の動詞(handlesEmptyInput)。
+                    // 関数名の先頭でだけ禁止・言い換える語(handle・do・retrieve)は報告しない
+                }
                 Verdict::Report {
                     rule,
                     severity,
@@ -227,8 +247,8 @@ impl Linter {
                 } => {
                     findings.push(WordFinding::new(word, rule, severity, message, suggestions));
                 }
-                // テスト関数の名前は文で書くので、品詞位置は検査しない
-                Verdict::Allowed { .. } if definition.is_test => {}
+                // テスト関数の名前は文で書き、注釈の型は指示や条件で書くので、品詞位置は検査しない
+                Verdict::Allowed { .. } if definition.is_test || definition.is_annotation => {}
                 Verdict::Allowed { pos } if predicate_name && position.last => {
                     if let Some(finding) = self.check_verb_after_auxiliary(word, &pos, kind, &words[0], naming) {
                         findings.push(finding);
@@ -435,6 +455,14 @@ impl Linter {
         }
         // 値・定数の名前の末尾が型名の最後の語なら、その分野の名詞として使っている(notify: Notify)
         if matches!(kind, Kind::Value | Kind::Constant) && self.is_type_word(&word.text) {
+            return None;
+        }
+        // to の後ろの動詞は不定詞で、目的を表す(valueToFind、items_to_remove)
+        if matches!(kind, Kind::Value | Kind::Constant)
+            && words.len() > 1
+            && words[words.len() - 2].text == "to"
+            && pos.iter().any(|p| p == "verb")
+        {
             return None;
         }
         Some(WordFinding::new(
@@ -910,6 +938,49 @@ forms = ["orders"]
                  @app.route(\"/\")\ndef order_page():\n    pass\n\ndef main():\n    pass\n"
             ),
             vec![("user_name".into(), "user".into(), Rule::FunctionFirstWordPartOfSpeech)]
+        );
+    }
+
+    fn findings_in_java(source: &str) -> Vec<(String, String, Rule)> {
+        linter(Config::default())
+            .check_source(Language::Java, source)
+            .unwrap()
+            .into_iter()
+            .map(|finding| (finding.identifier, finding.word, finding.rule))
+            .collect()
+    }
+
+    #[test]
+    fn follows_java_conventions() {
+        // 属性を返すメソッドは名詞で書き(size()・name())、静的ファクトリは前置詞で書く(of)
+        assert_eq!(
+            findings_in_java(
+                "class Order { String userName() { return \"\"; } static Order of(int count) { return null; } }"
+            ),
+            vec![]
+        );
+        // JDK の用語(next、incrementAndGet)と、形容詞で書くインタフェース(Comparable)
+        assert_eq!(
+            findings_in_java("interface Readable { int incrementAndGet(); } class Cursor { int next; }"),
+            vec![]
+        );
+        // 注釈の型は動詞・前置詞で書く(@Override・@Since)。テスト名の先頭の handles は文の動詞
+        assert_eq!(
+            findings_in_java(
+                "@interface ExcludeField {} @interface Since {} \
+                 class OrderTest { @Test void handlesEmptyOrder() {} void handleOrder() {} }"
+            ),
+            vec![("handleOrder".into(), "handle".into(), Rule::DeniedWord)]
+        );
+    }
+
+    #[test]
+    fn verbs_after_to_are_purposes() {
+        // to の後ろの動詞は目的を表す(orders_to_remove、valueToFind)
+        assert_eq!(check("fn run() { let orders_to_remove = 1; }"), vec![]);
+        assert_eq!(
+            check("fn run() { let order_remove = 1; }"),
+            vec![("remove".into(), Rule::ValueLastWordPartOfSpeech, Severity::Info)]
         );
     }
 
