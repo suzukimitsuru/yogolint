@@ -98,10 +98,10 @@ impl Language {
                     return false;
                 };
                 let text = &source[name.byte_range()];
-                let junit3 = text
+                let test_prefix = text
                     .strip_prefix("test")
                     .is_some_and(|rest| rest.starts_with(|letter: char| letter.is_ascii_uppercase()));
-                junit3
+                test_prefix
                     || java_annotations(method, source).any(|annotation| {
                         matches!(
                             annotation,
