@@ -6,7 +6,7 @@
 
 yogolint checks whether the words in definition names (functions, types, values, constants) are in term dictionaries: denied words, synonyms to avoid, unknown words, and part-of-speech positions. It runs after a naming-convention linter and looks only at vocabulary.
 
-0.1.0 は第1段階の版(Rust のコードのみ、CLI の `check`・`words`・`dicts export`)。分野の違う6つの Rust リポジトリで、標準辞書＋ドメイン辞書での誤検出率は 0.2〜2% だった。0.5.0 から TypeScript(`.ts`・`.mts`・`.cts`・`.tsx`)、0.6.0 から Python(`.py`)、次の版から Java(`.java`)も検査する。変更履歴は [CHANGELOG.md](CHANGELOG.md)。
+0.1.0 は第1段階の版(Rust のコードのみ、CLI の `check`・`words`・`dicts export`)。分野の違う6つの Rust リポジトリで、標準辞書＋ドメイン辞書での誤検出率は 0.2〜2% だった。0.5.0 から TypeScript(`.ts`・`.mts`・`.cts`・`.tsx`)、0.6.0 から Python(`.py`)、0.7.0 から Java(`.java`)も検査する。変更履歴は [CHANGELOG.md](CHANGELOG.md)。
 
 ## 使い方
 

@@ -2,7 +2,7 @@
 
 版の付け方は [Semantic Versioning](https://semver.org/lang/ja/) に従う。0.x の間は、設定・辞書の書き方や規則名が版ごとに変わりうる。
 
-## 未公開
+## 0.7.0(2026年12月12日)
 
 - Java に対応した(`.java`)。設定 `languages` の名前は `java` で、既定の `languages` に加えた。属性を返すメソッドは名詞で書く(`size()`・`name()`)ので、関数名の先頭語の品詞は検査しない。型名は形容詞で終わってもよい(`Comparable`)。注釈の型(`@interface`)は品詞を検査しない。JUnit のテスト(`@Test` など)は品詞の位置を検査しない。コンストラクタ・`@Override`・無名クラスのメソッド・`static void main`・使わない値の `ignored`・`unused` は、名前が外部で決まるので検査しない
 - VSCode 拡張が Java の文書も検査する
