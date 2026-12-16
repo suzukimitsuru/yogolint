@@ -148,6 +148,13 @@ yogolint words --format toml > dicts/domain.toml
 
 下書きから略語・誤字の行を消し(展開すべき略語は abbrev 層の avoid へ)、品詞(pos)と訳語(ja)を確かめてから、`yogolint.toml` の `dictionaries` に加える。
 
+テストの名前に課題番号を入れる(`testLang100`)なら、課題の接頭辞をドメイン辞書の `[numbers]` の表に書く。接頭辞の後ろの数字を連番として報告しなくなる:
+
+```toml
+[numbers]
+issue = ["lang", "jira"]
+```
+
 ## ライセンス
 
 MIT または Apache-2.0 のいずれか([LICENSE-MIT](LICENSE-MIT)、[LICENSE](LICENSE))。

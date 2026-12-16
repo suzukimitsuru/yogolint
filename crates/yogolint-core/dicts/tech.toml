@@ -23,7 +23,14 @@ noun = [
     "rgb8", "rgb16", "rgb24", "rgb32", "rgba8", "rgba16", "rgba32", "luma8", "luma16", "la8", "la16", "l8", "l16",
     "bt601", "bt709", "bt2020", "smpte240", "rle4", "rle8",
     # CPU の命令セット・正規表現エンジン・グラフィックスの API・端末の制御
-    "sse2", "ssse3", "sse41", "sse42", "avx2", "avx512", "x86", "pcre2", "gles2", "glsl3", "osc52",
+    "sse2", "ssse3", "sse41", "sse42", "avx2", "avx512", "x86", "aarch64", "pcre2", "gles2", "glsl3", "osc52",
+    # 製品名・規格名と版が一続きの名前(JUnit 3、IPv6、HTTP/2、HTML5、ISO 8601、JWT の署名方式)。
+    # 版が名前の一部なので連番ではない。html1・json2 のように連番と読める語は入れない
+    "junit3", "junit4", "junit5", "ipv4", "ipv6", "inet4", "inet6", "http2", "http3", "html5", "woff2", "mp3",
+    "iso8601", "iso8859", "hs256", "hs384", "hs512", "rs256", "rs384", "rs512", "es256", "es384", "es512", "ps256",
+    "ps384", "ps512",
+    # 他の言語の固定長の数値型(Go・NumPy・TypeScript の Uint8Array)
+    "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64", "float32", "float64",
     # Web・TypeScript(hono・excalidraw の両方に出た未知語から選んだ)
     "dialog", "div", "dom", "href", "iframe", "jsx", "jwt", "noop", "png", "radix", "srcdoc", "svg", "tsx", "uint",
     # Python(flask・rich の両方に出た未知語・連結語から選んだ)。iterable は名詞(an iterable)と形容詞を兼ねる
@@ -34,3 +41,9 @@ noun = [
 ]
 verb = ["alloc", "concat", "deregister", "prepend", "rerender", "reregister", "roundtrip", "unescape", "unmount"]
 adjective = ["appendable", "async", "const", "dyn", "endian", "iterable", "multi", "multibyte", "multiline", "mut", "nonblocking", "ok", "peekable"]
+
+# 後ろの数字が版になる語(JAVA_9・PY36・DeprecatedSince20・ApiGatewayResponseV2)。語と数字の組は連番とみなさず、
+# 1つの名詞として判定する。1文字の v は前に別の語があるときだけ版とみなす(v1・v2 だけの名前は連番)。
+# 後ろの数字が課題番号になる語(testLang100 の lang)はプロジェクトごとに違うので、ドメイン辞書の issue に書く
+[numbers]
+version = ["java", "py", "python", "since", "v"]
