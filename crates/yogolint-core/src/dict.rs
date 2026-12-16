@@ -167,6 +167,25 @@ pub struct PatternEntry {
     pub severity: Option<Severity>,
 }
 
+/// 後ろに数字が付くと意味を持つ語(`[numbers]` の表)。語と数字の組は連番とみなさず、1つの名詞として判定する。
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NumberedWords {
+    /// 後ろの数字が版になる語(`JAVA_9`・`PY36`・`ResponseV2`)
+    #[serde(default)]
+    pub version: Vec<String>,
+    /// 後ろの数字が課題番号になる語(`testLang100`)。課題の接頭辞はプロジェクトごとに違うので、ドメイン辞書に書く
+    #[serde(default)]
+    pub issue: Vec<String>,
+}
+
+/// 語の後ろの数字の意味
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Number {
+    Version,
+    Issue,
+}
+
 /// 辞書 TOML 1ファイルの内容。
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -182,6 +201,8 @@ pub struct DictFile {
     /// 品詞 → 語の一覧。語と品詞だけを持つ大量の語(english 層)を短く書く
     #[serde(default)]
     pub words: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub numbers: NumberedWords,
 }
 
 #[derive(Debug, Clone)]
@@ -274,6 +295,8 @@ pub struct Dictionary {
     pub patterns: Vec<DeniedPattern>,
     /// 数字を含む語(`utf8` など)。長い順
     pub digit_words: Vec<String>,
+    /// 後ろに数字が付くと意味を持つ語(`[numbers]` の表)
+    pub numbered: HashMap<String, Number>,
 }
 
 impl Dictionary {
@@ -359,6 +382,14 @@ impl Dictionary {
                     .or_insert_with(|| denied.clone());
             }
             self.denied.insert(denied.word.clone(), denied);
+        }
+        for (words, number) in [
+            (&file.numbers.version, Number::Version),
+            (&file.numbers.issue, Number::Issue),
+        ] {
+            for word in words {
+                self.numbered.insert(word.to_ascii_lowercase(), number);
+            }
         }
         for entry in &file.patterns {
             let regex = Regex::new(&entry.regex).map_err(|error| DictError {
@@ -450,6 +481,21 @@ mod tests {
         assert_eq!(dictionary.allowed["order"].layer, Layer::Domain);
         assert_eq!(dictionary.allowed["haystack"].layer, Layer::English);
         assert!(DictFile::parse("test", "version = 1\nlayer = \"english\"\n[words]\nnouns = [\"x\"]\n").is_err());
+    }
+
+    #[test]
+    fn numbered_words_have_meanings() {
+        let file = DictFile::parse(
+            "test",
+            "version = 1\nlayer = \"domain\"\n[numbers]\nversion = [\"Java\"]\nissue = [\"lang\"]\n",
+        )
+        .unwrap();
+        let dictionary = Dictionary::from_files(&[file]).unwrap();
+        assert_eq!(dictionary.numbered["java"], Number::Version);
+        assert_eq!(dictionary.numbered["lang"], Number::Issue);
+        // 版・課題番号の語は、それだけでは許可する語にしない
+        assert!(!dictionary.is_allowed("lang"));
+        assert!(DictFile::parse("test", "version = 1\nlayer = \"domain\"\n[numbers]\nyear = [\"cal\"]\n").is_err());
     }
 
     #[test]
