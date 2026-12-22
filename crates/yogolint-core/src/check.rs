@@ -7,7 +7,7 @@ use crate::extract::{Definition, Extraction, Extractor};
 use crate::split::{Word, decompose_compound, join_numbers, split_identifier, trim_identifier};
 use crate::{Config, Finding, Kind, Language, Location, Rule, Severity};
 
-/// 抑止コメント
+/// 抑止コメント。ESLint の利用者として慣れた `eslint-disable-next-line` を参考にした
 const DISABLE_NEXT_LINE: &str = "yogolint-disable-next-line";
 
 /// 設定と辞書を持ち、ソースを検査する。

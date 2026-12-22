@@ -43,6 +43,7 @@ enum Command {
         #[arg(long, value_enum, default_value_t = Format::Text)]
         format: Format,
         /// 警告がこの件数を超えたら終了コードを 1 にする
+        // ESLint の利用者として慣れた、同じ名前のオプション `--max-warnings` を参考にした
         #[arg(long)]
         max_warnings: Option<usize>,
         /// この参照(ブランチ・コミット)から変えた行の定義だけを報告する。比べる相手は参照と HEAD の分岐点
