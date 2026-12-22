@@ -895,7 +895,7 @@ create と new、init と initialize はどちらを正にするか組織ごと�
 | 4 | 言語サーバー(`yogolint lsp`)と VSCode 拡張 | 0.4.0 | 公開(2026年12月3日) |
 | 5 | TypeScript・Python・Java(1言語ずつ) | 0.5.0〜 | TypeScript を公開(0.5.0、2026年12月10日)。Python を公開(0.6.0、2026年12月11日)。Java を公開(0.7.0、2026年12月12日) |
 | 6 | build-dict(cspell 用の .txt) | 随時 | |
-| 7 | 第1段階で残った課題(意味のある数字・他のクレートの型名・略語の展開先) | 随時 | |
+| 7 | 第1段階で残った課題(意味のある数字・他のクレートの型名・略語の展開先) | 随時 | 意味のある数字のうち、製品名・規格名の語と、版・課題番号のカテゴリを作った(2026年12月12日、未公開。下の「数字が入る名前」)。他のクレートの型名・略語の展開先は未着手 |
 
 決めたこと:
 
@@ -1359,3 +1359,53 @@ jsoup・commons-lang で見つけて、gson・mockito を測る前に直した�
 * [vscode-terraform PR #905](https://github.com/hashicorp/vscode-terraform/pull/905) — プラットフォーム別VSIXでのバイナリ同梱
 * [termlint(PyPI)](https://pypi.org/project/termlint/) — 同名の文章向け用語lint
 * [Lint (software)](https://www.wikipedia.com/wiki/Linting) — lint の語源
+
+## 参考にした物
+
+yogolint の機能やコードを作るときに参考にした物を、何をどこに使ったかと一緒に挙げる(2026年12月23日に整理)。情報の出所は、前の「出典」の節にある。
+
+### コード・データをそのまま使った物
+
+| 参考にした物 | 参考にした機能・コード | yogolint で使った所 |
+| --- | --- | --- |
+| [tree-sitter](https://tree-sitter.github.io/tree-sitter/) と文法の crate(tree-sitter-rust・tree-sitter-typescript・tree-sitter-python・tree-sitter-java) | 構文解析器と、クエリ(S 式のパターン)で構文木から名前を捕まえる仕組み | `crates/yogolint-core/src/extract.rs` で全ての言語の構文解析に使う。各文法の crate をバイナリに静的リンクする |
+| 文法に同梱の `tags.scm`(定義へ移動する機能のためのタグのクエリ) | `@definition.function`・`@definition.class` と `@name` を捕まえる書き方 | Rust・TypeScript は同梱の `TAGS_QUERY` をそのまま読み、足りない変数・引数・フィールドを自前の `queries/<言語>/names.scm` に同じ捕捉名で書き足した。捕捉名から種別(function・type・value・constant)を決める(「定義名の抽出」)。Python・Java は同梱の物が合わないので、同じ流儀で全てを `names.scm` に書いた |
+| [ESDB](https://github.com/en-wl/wordlist)(English Speller Database、旧 SCOWL) | 綴り検査用の英単語の一覧と、語ごとの品詞・よく使われる度合い(大きさ)・米英の綴りの区別 | `tools/esdb-to-toml.py` で english 層の辞書(`crates/yogolint-core/dicts/english.toml`、約 7.9 万語)を作る。ESDB の品詞を yogolint の品詞に読み替える。著作権表示を辞書の先頭に残す |
+| [lsp-server](https://crates.io/crates/lsp-server)・[lsp-types](https://crates.io/crates/lsp-types)(rust-analyzer の部品) | 標準入出力で LSP を話す同期型の部品と、LSP のメッセージの型 | `crates/yogolint-cli/src/lsp.rs` の言語サーバー(`yogolint lsp`)。tokio を使わず、同期型の中核をそのまま呼ぶ |
+| [vscode-languageclient](https://www.npmjs.com/package/vscode-languageclient) | VS Code から言語サーバーを起動し、報告を「問題」パネルに出すクライアント | `editors/vscode/src/extension.ts`。拡張は言語サーバーを起動するだけにした |
+
+### 機能の設計で参考にした物
+
+| 参考にした物 | 参考にした機能・コード | yogolint で使った所 |
+| --- | --- | --- |
+| [cspell](https://npmjs.com/package/cspell) | 識別子を「区切り文字 → 大小文字の境界 → 数字」の順に分ける分割方式。1行1語で、先頭の `!` が禁止語の辞書形式 | 分割は `crates/yogolint-core/src/split.rs`(「単語分割」)。辞書の形式は `yogolint build-dict` が出す cspell 用の `.txt`(「辞書形式」)。コメント・文字列の綴りの検査は cspell に任せ、yogolint は定義名だけを見る |
+| [Spiral](https://www.theoj.org/joss-papers/joss.00653/10.21105.joss.00653.pdf)(識別子の分割の研究) | 区切りの無い連結語(`savefileas`)の分割と、その限界 | 辞書に無い塊だけを、辞書を使った動的計画法で連結語として分解する(規則 `compound-word`)。完全な解法が無いので、誤分割はその語を辞書に登録して直す運用にした |
+| [Vale の Vocabularies](https://vale.sh/docs/keys/vocab) | 用語を accept(許す語)と reject(禁止する語)の一覧で持つ形式 | 許可層(domain・verbs・nouns・abbrev)と禁止層(deny)に分けた辞書の層(「辞書形式」) |
+| [PowerShell の承認動詞](https://learn.microsoft.com/powershell/scripting/developer/cmdlet/approved-verbs-for-windows-powershell-commands) | 動詞を決まった一覧に限り、同じ意味の別の動詞を使わせない考え方 | 汎用動詞辞書(付録A)の「避ける同義語」(retrieve → get など)と、規則 `avoided-word` |
+| [SSW: Avoid generic names](https://www.ssw.com.au/rules/avoid-generic-names)・[Clean Code: Meaningful Names](https://gpcoder.gitbook.io/clean-code/the-key-principles-of-clean-code/meaningful-names) | manager・helper・data・info のような、意味の無い語・雑音語を避ける規則 | 禁止語辞書(付録B)の曖昧語と雑音語、規則 `denied-word` |
+| [Dialpad inclusive language](https://www.github.com/dialpad/inclusive-language)・[Inclusive Naming Initiative Tier 1](https://inclusivenaming.org/word-lists/tier-1/inclusive-naming-word-lists-v1.0) | 配慮の要る語(master・slave など)と置換候補の表、禁止する理由 | 禁止語辞書(付録B)の配慮語の `suggest`(置換候補)と `reason`(理由) |
+| 前段の命名規則lint([typescript-eslint naming-convention](https://typescript-eslint.io/rules/naming-convention/)・Ruff の pep8-naming・Checkstyle・revive・rustc の命名の警告) | 識別子の書式(camelCase・snake_case など)の検査 | 書式はこれらに任せ、yogolint は語彙だけを検査する範囲にした(「目的と範囲」) |
+| ESLint の抑止コメントと CLI | `eslint-disable-next-line` の抑止コメントと、警告の件数で失敗させる `--max-warnings` | 同じ形の `yogolint-disable-next-line`(語を書けばその語だけを抑止する)と `--max-warnings N`(「照合規則と重大度」) |
+| [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html) と GitHub のコードスキャン(`github/codeql-action/upload-sarif`) | 静的解析の結果の共通形式と、GitHub が SARIF を読む決まり(相対パスをリポジトリの根から解決する、`partialFingerprints` を行の内容から作る) | `crates/yogolint-cli/src/sarif.rs` の `--format sarif`(「SARIF 出力」)。`partialFingerprints` は出さず upload-sarif に任せる |
+| [Language Server Protocol](https://microsoft.github.io/language-server-protocol/) | `textDocument/publishDiagnostics`・`workspace/didChangeWatchedFiles` と、位置を UTF-16 の単位で数える決まり | 言語サーバーの報告と再検査の契機(「VSCode連携(「問題」パネルへの報告)」「言語サーバー」) |
+| git の `merge-base` | 参照と HEAD の分岐点を求める仕組み | `crates/yogolint-cli/src/diff.rs` の `--diff <ref>`。分岐点から変えた行にある定義だけを報告する(「baseline と --diff」) |
+| Rust のツールの設定(`Cargo.toml` の `rust-version`、`clippy.toml` の `avoid-breaking-exported-api`) | 設定の項目名を kebab-case で書く書き方 | `yogolint.toml` の項目名と規則名(「設定・CLI・出力」) |
+
+### 言語ごとの命名の慣習で参考にした物
+
+| 参考にした物 | 参考にした機能・コード | yogolint で使った所 |
+| --- | --- | --- |
+| [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/naming.html) の C-GETTER と変換の命名(`as_`・`to_`・`into_`) | getter を `get_` を付けずにフィールド名で書く慣習、変換の接頭辞 | Rust では関数名の先頭語の品詞を問わない(`extract.rs`)。from・as・into・with を述語接頭辞に加えた(「照合規則と重大度」) |
+| Rust の標準ライブラリ(`Drop`・`Clone`・`Ordering::Acquire`/`Release`・原子操作の `store`・`io::Seek`・`fmt::Display`) | 標準辞書では避ける同義語に当たる語を、標準の用語として使う所 | Rust では drop・clone・acquire・release・store・seek・display の7語を許す(「照合規則と重大度」) |
+| PEP 8 と pytest・unittest の決まり | 関数名の品詞を決めていないこと、`test` で始まる関数・`setUp`・`pytest_` のフック・組み込みのフィクスチャの名前 | Python の命名の慣習と、名前が外部で決まる定義を抽出しない条件(「Python」) |
+| Effective Java の項目 68 と JDK の API(`size()`・`hashCode()`・`Comparable`・`Iterator.next()`・`AtomicInteger.incrementAndGet()`) | 属性を返すメソッドを名詞句で、インタフェースを形容詞で書く慣習 | Java では関数名の先頭語を検査せず、型名の末尾語に形容詞を許す。next を名詞、increment・decrement を動詞と名詞にした(「Java」) |
+| IntelliJ・Error Prone | 未使用の警告を外す名前(`ignored`・`ignore`・`unused`) | Java でこれらの名前の変数・引数を抽出しない(`extract.rs`) |
+
+### 構成・配り方で参考にした物
+
+| 参考にした物 | 参考にした機能・コード | yogolint で使った所 |
+| --- | --- | --- |
+| [ast-grep](https://ast-grep.github.io/contributing/development.html)・[ast-grep の VSCode 拡張](https://www.github.com/ast-grep/ast-grep-vscode)・rust-analyzer | Rust の中核を CLI と言語サーバーから呼び、VSCode 拡張は LSP のクライアントだけにする構成 | `crates/yogolint-core`・`crates/yogolint-cli`・`editors/vscode` の3つに分けた構成(「実装言語の比較」「VSCode連携(「問題」パネルへの報告)」) |
+| [web-tree-sitter の README](https://unpkg.com/web-tree-sitter@0.25.6/README.md) | WASM の文法はネイティブ束縛より遅いという注意書き | 実装言語を Node.js でなく Rust にした理由の1つ(「実装言語の比較」) |
+| [vscode-terraform PR #905](https://github.com/hashicorp/vscode-terraform/pull/905) | OS・CPU ごとの VSIX(`vsce package --target`)に実行ファイルを同梱する配り方 | `.github/workflows/release.yml` が作る6つのプラットフォーム別 VSIX(「VSCode 拡張」) |
+| crates.io と Visual Studio Marketplace の Trusted Publishing | GitHub Actions の OIDC のトークンで公開し、API トークンを置かない仕組み | `.github/workflows/release.yml`(crates.io)と `.github/workflows/marketplace.yml`(`vsce publish --oidc`) |
