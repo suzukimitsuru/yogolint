@@ -8,6 +8,39 @@ yogolint checks whether the words in definition names (functions, types, values,
 
 0.1.0 は第1段階の版(Rust のコードのみ、CLI の `check`・`words`・`dicts export`)。分野の違う6つの Rust リポジトリで、標準辞書＋ドメイン辞書での誤検出率は 0.2〜2% だった。0.5.0 から TypeScript(`.ts`・`.mts`・`.cts`・`.tsx`)、0.6.0 から Python(`.py`)、0.7.0 から Java(`.java`)も検査する。変更履歴は [CHANGELOG.md](CHANGELOG.md)。
 
+## 動作の例
+
+`src/order.ts`:
+
+```ts
+class OrderMgr {}
+function retrieveOrder() {}
+function printShukkaDate() {}
+```
+
+```console
+$ yogolint check
+src/order.ts:1:12  warning  OrderMgr         mgr: 禁止語 manager の異表記。「管理するもの」以上の意味がなく、無関係な処理が集まる(候補: 責務を表す名詞(Repository, Pool, Registry))  [denied-word]
+src/order.ts:2:10  warning  retrieveOrder    retrieve → get を使う  [avoided-word]
+src/order.ts:3:15  warning  printShukkaDate  shukka: 未知語  [unknown-word]
+1 ファイル: エラー 0 件、警告 3 件、情報 0 件
+```
+
+書式(PascalCase・camelCase)はどれも正しい。yogolint は名前を語に分け、語ごとに辞書と照らす。`mgr` は禁止語、`retrieve` は避ける同義語、`shukka`(出荷)は辞書にない語になる。
+
+`shukka` のような業務の用語は、ドメイン辞書に登録すれば報告されなくなる:
+
+```toml
+# dicts/domain.toml(yogolint.toml に dictionaries = ["dicts/domain.toml"] と書く)
+version = 1
+layer = "domain"
+
+[[terms]]
+word = "shukka"
+pos = "noun"
+ja = "出荷"
+```
+
 ## 使い方
 
 ```sh
