@@ -1,5 +1,9 @@
 //! 識別子を単語に分割する(cspell と同じく 区切り文字 → 大小文字の境界 → 数字 の順)。
 
+use std::collections::HashMap;
+
+use crate::dict::Number;
+
 /// 分割した1語。範囲は識別子の中のバイト位置。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Word {
@@ -7,6 +11,8 @@ pub struct Word {
     pub text: String,
     pub start: usize,
     pub end: usize,
+    /// 辞書の `[numbers]` の語と後ろの数字の組(`java9`・`v2`)なら、その数字の意味
+    pub number: Option<Number>,
 }
 
 const SEPARATORS: [u8; 4] = *b"_-$.";
@@ -49,6 +55,41 @@ pub fn split_identifier(identifier: &str, digit_words: &[String]) -> Vec<Word> {
     words
 }
 
+/// 辞書の `[numbers]` の語に、すぐ後ろの数字(`_` を挟んでもよい)を含める
+/// (`JAVA_9` → java9、`testLang100` → lang100、`ResponseV2` → v2)。
+/// 1文字の語(v)は、前に別の語があるときだけ含める(`v2` だけの名前は連番のまま)。
+pub fn join_numbers(identifier: &str, words: Vec<Word>, numbered: &HashMap<String, Number>) -> Vec<Word> {
+    let bytes = identifier.as_bytes();
+    let (_, end) = trim_identifier(identifier);
+    words
+        .into_iter()
+        .enumerate()
+        .map(|(index, mut word)| {
+            let Some(&number) = numbered.get(&word.text) else {
+                return word;
+            };
+            if word.text.len() == 1 && index == 0 {
+                return word;
+            }
+            let digits_start = if word.end < end && bytes[word.end] == b'_' {
+                word.end + 1
+            } else {
+                word.end
+            };
+            let digits_end = (digits_start..end)
+                .find(|&position| !bytes[position].is_ascii_digit())
+                .unwrap_or(end);
+            if digits_end <= digits_start {
+                return word;
+            }
+            word.text.push_str(&identifier[digits_start..digits_end]);
+            word.end = digits_end;
+            word.number = Some(number);
+            word
+        })
+        .collect()
+}
+
 /// 区切り文字の無い1区間を分割する。数字込みの辞書語を先に丸ごと取り出す。
 fn split_segment(identifier: &str, start: usize, end: usize, digit_words: &[String], words: &mut Vec<Word>) {
     let bytes = identifier.as_bytes();
@@ -61,6 +102,7 @@ fn split_segment(identifier: &str, start: usize, end: usize, digit_words: &[Stri
                 text: identifier[index..index + length].to_ascii_lowercase(),
                 start: index,
                 end: index + length,
+                number: None,
             });
             index += length;
             piece_start = index;
@@ -105,6 +147,7 @@ fn split_case(identifier: &str, start: usize, end: usize, words: &mut Vec<Word>)
                 text: identifier[from..to].to_ascii_lowercase(),
                 start: from,
                 end: to,
+                number: None,
             });
         }
     };
@@ -205,6 +248,40 @@ mod tests {
         // 数字込みの語で識別子が終わる(ripgrep の検査で落ちた例)
         assert_eq!(texts("decodeUtf8"), ["decode", "utf8"]);
         assert_eq!(texts("Utf8"), ["utf8"]);
+    }
+
+    #[test]
+    fn joins_numbers_to_numbered_words() {
+        let numbered = HashMap::from([
+            ("java".to_string(), Number::Version),
+            ("v".to_string(), Number::Version),
+            ("lang".to_string(), Number::Issue),
+        ]);
+        let joined = |identifier: &str| -> Vec<(String, Option<Number>)> {
+            join_numbers(identifier, split_identifier(identifier, &[]), &numbered)
+                .into_iter()
+                .map(|word| (word.text, word.number))
+                .collect()
+        };
+        let version = Some(Number::Version);
+        assert_eq!(joined("JAVA_9"), [("java9".to_string(), version)]);
+        assert_eq!(
+            joined("testLANG_831"),
+            [("test".to_string(), None), ("lang831".to_string(), Some(Number::Issue))]
+        );
+        assert_eq!(
+            joined("ResponseV2"),
+            [("response".to_string(), None), ("v2".to_string(), version)]
+        );
+        // 1文字の語だけの名前、数字が付かない語、後ろの `_` だけの語は含めない
+        assert_eq!(joined("v2"), [("v".to_string(), None)]);
+        assert_eq!(
+            joined("javaVersion"),
+            [("java".to_string(), None), ("version".to_string(), None)]
+        );
+        assert_eq!(joined("java_"), [("java".to_string(), None)]);
+        let words = join_numbers("testJava8Time", split_identifier("testJava8Time", &[]), &numbered);
+        assert_eq!((words[1].start, words[1].end), (4, 9));
     }
 
     #[test]

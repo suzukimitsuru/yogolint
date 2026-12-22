@@ -176,6 +176,18 @@ reason = "連番は意図を表さない"
 severity = "error"
 ```
 
+後ろに数字が付くと意味を持つ語は、`[numbers]` の表に数字の意味ごとに書く。語と、すぐ後ろの数字(`_` を挟んでもよい)の組は連番とみなさず、版・課題番号を指す1つの名詞として判定する。数字の付かない語は普通の語として判定する(`[numbers]` に書いても許す語にはならない)。1文字の語(`v`)は、前に別の語があるときだけ組にする(`v2` だけの名前は連番のまま):
+
+```toml
+# 標準辞書(tech 層)
+[numbers]
+version = ["java", "py", "python", "since", "v"]   # 版(JAVA_9・PY36・DeprecatedSince20・ResponseV2)
+
+# プロジェクトのドメイン辞書(commons-lang の場合)
+[numbers]
+issue = ["lang", "jira", "jdk"]                     # 課題番号(testLang100・testLANG_831・JDK8326627)
+```
+
 生成されるcspell用 `.txt`(1行1語、先頭 `!` は禁止語):
 
 ```text
@@ -564,6 +576,8 @@ create と new、init と initialize はどちらを正にするか組織ごと�
 | 型名と同じ名前の値 | 値・定数の名前の末尾語は名詞 | リポジトリの型名の最後の語で終わる値・定数の名前は、名詞として使っているとみなす。CLI は全てのファイルを先に抽出して型名を集め、次に検査する | `notify: Notify` のような名前が、残った誤検出の 81% を占めたため(2026年12月2日) |
 | Rust の関数名の先頭語 | 動詞・述語接頭辞・名詞・形容詞 | 品詞を問わない | 副詞・前置詞で始まる getter(`in_bounds`)・コンビネータ(`and_then`)の誤検出のため(2026年12月2日) |
 | 数字込みの技術用語 | — | tech 層に Rust の数値型(u64・f32)、色の形式(rgb8・bt709)、命令セット(avx2)などを加えた | 連番の禁止パターンに当たる誤検出のため(2026年12月2日) |
+| 製品名・規格名と版の語 | — | tech 層に junit3・ipv6・http2・html5・iso8601・JWT の署名方式(hs256 など)・他の言語の固定長の数値型(int64・uint8)を加えた。html1・json2 のように連番と読める語は加えない | 版が名前の一部の語が、連番の禁止パターンに当たる誤検出のため(2026年12月12日) |
+| 版・課題番号の数字 | — | 辞書に `[numbers]` の表を加え、後ろの数字が版(`version`)・課題番号(`issue`)になる語を書けるようにした。語と数字の組は連番とみなさず、名詞として判定する。tech 層には版の語(java・py・python・since・v)を載せた。課題の接頭辞はプロジェクトごとに違うので、標準辞書には載せない | 版や課題番号の名前が連番の禁止パターン・短い語に当たる誤検出のため(2026年12月12日) |
 | ドメイン辞書の下書き | — | `yogolint words --format toml` でドメイン辞書の下書きを出す | ドメイン辞書を作る手間を減らすため。未決事項の「ドメイン辞書の初版を作る手順」に当たる |
 | 言語の標準の用語 | — | Rust の drop・clone・acquire・release・store・seek・display を、避ける同義語に当たっても許す | 標準辞書の同義語と意味が違うため(誤検出 136 件)。free は Rust 標準の用語でないので、今までどおり報告する(2026年11月27日) |
 | 語順の規則 | — | 規則 `function-noun-verb-order` を加えた(関数名が名詞で始まり、後ろに動詞がある) | 名詞で始まる関数名を許すと、`user_delete` のような日本語の語順の名前を見逃すため(2026年11月27日に決定。今後の検討で変わりうる) |
@@ -1273,6 +1287,48 @@ jsoup・commons-lang で見つけて、gson・mockito を測る前に直した�
 | 新: 使わない値を `unused`・`ignored` と呼ぶ(Error Prone・IntelliJ の作法。`JsonToken unused = reader.peek();`) | 2 | 3 | 42 | 55 | 直した。抽出しない |
 
 他の言語への影響: テスト関数の先頭語と、`to` の後ろの動詞の変更は全ての言語に効く。第1段階の6つ、TypeScript の4つ、Python の4つで main ブランチと同じドメイン辞書で比べると、報告が 119 件減り、増えた報告は無かった。減ったのは `to` の後ろの動詞の値(`elementsToRemove`・`items_to_remove` など 63 件)と、テスト関数・route の関数の先頭語(tokio の `handle_aborts_task_on_drop`、image の `check_references`、flask の `do_set` など 56 件)。
+
+### 数字が入る名前
+
+2026年12月12日、Java の検査を直したときに、JUnit 3 のテストかを入れる変数 `junit3` が連番の禁止パターン(エラー)に当たった。製品名と版が一続きの名前なので、連番として報告しないように直した。
+
+- 連番の禁止パターンは、識別子の数字が全て「辞書に数字込みで載っている語」の一部なら当てはめない。この仕組みはそのままにし、tech 層に語を足した
+- 足した語: junit3〜junit5、ipv4・ipv6、inet4・inet6(Java の `Inet4Address`)、http2・http3、html5、woff2、mp3、iso8601・iso8859、JWT の署名方式(hs256・rs256・es256・ps256 と 384・512)、aarch64、他の言語の固定長の数値型(int8〜int64、uint8〜uint64、float32・float64)
+- 「tech 層の語＋数字は全て許す」という一般則は採らなかった。gson の `json1`・`json2`(16 件)、vuejs/core の `node1`〜`node5`(21 件)、jsoup の `html1`・`html2` は本当の連番で、一般則ではこれらを見逃す。同じ理由で html4・uuid4・s3・h2 は加えなかった(jsoup の `html4`、typeorm の `uuid4`、`h1`〜`h6` は連番)
+
+計測に使った 18 のリポジトリ(第1段階の6つ、TypeScript の4つ、Python の4つ、Java の4つ)を標準辞書だけで検査して比べた。報告は 103,864 件から 103,752 件になり、114 件減って 2 件増えた。
+
+- 減った 114 件: 連番 58 件(hono の `ipv4`・`ES256`、pydantic の `ipv6`、typeorm の `inet4`・`int64`、axum の `http2`、jsoup の `html5` など)、未知語 51 件(`convertIPv4ToBinary` の ipv、`test_ipv6address_type` の ipv6address など)、禁止語 3 件(typeorm の PostgreSQL の型 `int8range` の int)、その他 2 件
+- 増えた 2 件: 連番のエラーに隠れていた未知語 `inet`(gson の `testInetAddressSerializationAndDeserializationIpv6`)と、関数名の先頭語の報告が uint から uint8 に替わったもの(typeorm の `uint8ArrayToHex`)
+
+連番の報告は 11,049 件から 10,991 件になった。残りのうち、数字に意味がある名前は次のとおり。手順7(意味のある数字)の一部として扱った。
+
+| 数字の意味 | 例 | 件数 | 方針 |
+| --- | --- | --- | --- |
+| 課題番号 | commons-lang の `testLang100`・`testLANG1000`・`testIsParsableFullWidthUnicodeJDK8326627` | 81 | カテゴリ「課題番号」を作った(下記) |
+| 製品の版 | commons-lang の `JAVA_9`〜`JAVA_28`、black の `PY33`〜`PY315`、pydantic の `PydanticDeprecatedSince20`、gson の `testJava8` | 47 | カテゴリ「版」を作った(下記) |
+| 名前の後ろの版 | hono の `apiGatewayResponseV2`、pydantic の `SubNetV6`・`ModelV2`、typeorm の `PostV2` | 29 | カテゴリ「版」を作った(下記) |
+| 時刻 | typeorm の移行のクラス名 `CreatePostTable1656926770819` | 35 | カテゴリを作らない。TypeORM の移行に限られるので、移行のファイルを `exclude` で外す |
+| 数量そのもの | hono の `charactersOf255`、commons-lang の `cal1970`・`MINUTES_59`、image の `Lanczos3` | (数えていない) | カテゴリを作らない。連番と見分けられない |
+
+#### 版と課題番号のカテゴリ
+
+2026年12月12日、辞書に `[numbers]` の表を加え、数字の意味のカテゴリ「版」(`version`)と「課題番号」(`issue`)を作った。書き方は「辞書形式」の節にある。
+
+- 語と、すぐ後ろの数字(`_` を挟んでもよい)を1つの語にまとめる(`JAVA_9` → java9、`ResponseV2` → v2)。まとめた語は名詞として判定し、連番の禁止パターンでは数字を辞書の語の一部として数える。1文字の語(v)だけ前に別の語を求めるのは、`v1`・`v2` だけの名前が値の連番だから
+- 別の表にしたのは、`[[terms]]` に載せると語が単独でも許す語になるため(`lang` を略語として報告しなくなる)。`[numbers]` の語は数字が付いたときだけ効く
+- 標準辞書の版の語は、18 のリポジトリで版を表していた java・py・python・since・v にした。jdk は commons-lang の `JDK8326627` のように課題番号にも使うので、標準辞書に載せない
+
+標準辞書だけで18のリポジトリを検査し、前の手順(製品名・規格名の語)と比べた。報告は 103,752 件から 103,560 件になり、199 件減って 7 件増えた。
+
+- 減った 199 件: 連番 75 件(上の表の「製品の版」「名前の後ろの版」。`uuidv4` は語が uuidv になるので残る)、短い語 `v` 124 件(tokio の `connect_v4`・`set_tclass_v6`、pydantic の `test_v1_validator_deprecated`・`ip_v4_network_validator`、hono の `baseV2Event`、excalidraw の `BACKEND_V2_GET` など)
+- 短い語 `v` の 124 件のうち、alacritty の4件(`size_v1`・`stroke_size_v2` などの v は vertical)は版ではなく、正しい検出を見逃すようになった。残りは IP の版や API の版で、版として読める
+- 増えた 7 件: 連番のエラーに隠れていた未知語 `pydantic`(`PydanticDeprecatedSince20` など。ドメイン辞書に載せる語)
+
+課題番号は、commons-lang に `issue = ["lang", "jira", "jdk"]` のドメイン辞書を付けて比べた。報告は 11,298 件から 11,184 件になり、116 件減って 2 件増えた。
+
+- 減った 116 件: 連番 81 件(上の表の「課題番号」)、未知語 `lang` 35 件(`testContains_LANG_1261`・`LANG1261ParentObject`・`Lang1703Test` など)
+- 増えた 2 件: 連番のエラーに隠れていた未知語・連結語(`testJiraLang281` の jira、`testIsParsableFullWidthUnicodeJDK8326627` の parsable)。jira の後ろは数字でないので組にならない
 
 ## 未決事項と今後の拡張
 

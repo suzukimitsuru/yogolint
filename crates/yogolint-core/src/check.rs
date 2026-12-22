@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::dict::{Dictionary, Position};
 use crate::extract::{Definition, Extraction, Extractor};
-use crate::split::{Word, decompose_compound, split_identifier, trim_identifier};
+use crate::split::{Word, decompose_compound, join_numbers, split_identifier, trim_identifier};
 use crate::{Config, Finding, Kind, Language, Location, Rule, Severity};
 
 /// 抑止コメント
@@ -76,7 +76,7 @@ impl Linter {
             .iter()
             .filter(|definition| definition.kind == Kind::Type)
         {
-            if let Some(last) = split_identifier(&definition.name, &self.dictionary.digit_words).pop() {
+            if let Some(last) = self.split(&definition.name).pop() {
                 self.type_words.insert(last.text);
             }
         }
@@ -180,9 +180,9 @@ impl Linter {
             return vec![];
         }
 
-        let words = split_identifier(identifier, &self.dictionary.digit_words);
-        // 禁止パターンは識別子全体に照合する。数字が全て辞書の語(rgb8・u64 など)の一部なら照合しない
-        // (StaticAtomicU64 を連番とみなさない)
+        let words = self.split(identifier);
+        // 禁止パターンは識別子全体に照合する。数字が全て辞書の語(rgb8・u64 など)か、版・課題番号
+        // (JAVA_9・testLang100)の一部なら照合しない(StaticAtomicU64 を連番とみなさない)
         let digits = |text: &str| text.bytes().filter(u8::is_ascii_digit).count();
         let all_digits_in_words = digits(&trimmed) == words.iter().map(|word| digits(&word.text)).sum::<usize>();
         if !all_digits_in_words
@@ -207,7 +207,13 @@ impl Linter {
         let verdicts: Vec<Verdict> = words
             .iter()
             .enumerate()
-            .map(|(index, word)| self.judge_word(&word.text, kind, position_of(index), naming))
+            .map(|(index, word)| match word.number {
+                // 版・課題番号(java9・v2・lang100)は、それを指す名詞とする
+                Some(_) => Verdict::Allowed {
+                    pos: vec!["noun".to_string()],
+                },
+                None => self.judge_word(&word.text, kind, position_of(index), naming),
+            })
             .collect();
         // is・has・can・should で始まる値・定数は真偽値の名前で、末尾は状態や動作を表す
         // (isActive、hasChildren、shouldRetry)。末尾語の品詞は検査しない。
@@ -273,6 +279,12 @@ impl Linter {
             findings.push(finding);
         }
         findings
+    }
+
+    /// 識別子を語に分け、版・課題番号の数字を前の語に含める。
+    fn split(&self, identifier: &str) -> Vec<Word> {
+        let words = split_identifier(identifier, &self.dictionary.digit_words);
+        join_numbers(identifier, words, &self.dictionary.numbered)
     }
 
     fn is_ignored(&self, word: &str) -> bool {
@@ -1277,11 +1289,59 @@ allow = ["noun"]
             check("struct StaticAtomicU64;\nfn load(rgb8: u8, value_f32: f32, base64_text: u8) {}"),
             vec![]
         );
-        // 辞書の語に含まれない数字は今までどおり連番とみなす
+        // 製品名・規格名と版が一続きの名前も連番ではない
         assert_eq!(
-            check("fn load(order2: u8) {}"),
-            vec![("order2".into(), Rule::DeniedPattern, Severity::Error)]
+            check("struct Ipv6Address;\nfn load(junit3: u8, http2: u8, is_ipv4: u8, html5: u8) {}"),
+            vec![]
         );
+        // 辞書の語に含まれない数字は今までどおり連番とみなす。html2・json2 は製品名ではない
+        assert_eq!(
+            check("fn load(order2: u8, html2: u8, json2: u8) {}"),
+            vec![
+                ("order2".into(), Rule::DeniedPattern, Severity::Error),
+                ("html2".into(), Rule::DeniedPattern, Severity::Error),
+                ("json2".into(), Rule::DeniedPattern, Severity::Error),
+            ]
+        );
+    }
+
+    #[test]
+    fn versions_and_issue_numbers_are_not_sequence_numbers() {
+        // 標準辞書の版の語(java・py・since・v)の後ろの数字は版
+        assert_eq!(
+            check(
+                "enum JavaVersion { Java9 }\nconst JAVA_9: u8 = 9;\nconst PY36: u8 = 36;\n\
+                 struct DeprecatedSince20;\nstruct ResponseV2;\nfn load(order_v2: u8) {}"
+            ),
+            vec![]
+        );
+        // v だけの名前、課題の接頭辞を辞書に書いていない名前は今までどおり連番
+        assert_eq!(
+            check("fn load(v2: u8, lang100: u8) {}"),
+            vec![
+                ("v2".into(), Rule::DeniedPattern, Severity::Error),
+                ("lang100".into(), Rule::DeniedPattern, Severity::Error),
+            ]
+        );
+        // 課題の接頭辞はドメイン辞書の issue に書く
+        let domain = DictFile::parse(
+            "domain",
+            "version = 1\nlayer = \"domain\"\n[numbers]\nissue = [\"lang\", \"jira\"]\n",
+        )
+        .unwrap();
+        let config = Config::default();
+        let dictionary = Dictionary::load(&config.builtin_dictionaries.clone(), &[domain]).unwrap();
+        let findings: Vec<(String, Rule)> = Linter::new(config, dictionary)
+            .check_source(
+                Language::Rust,
+                "#[test]\nfn test_lang100() {}\nfn load(lang_831: u8, jira567: u8, lang: u8) {}",
+            )
+            .unwrap()
+            .into_iter()
+            .map(|finding| (finding.word, finding.rule))
+            .collect();
+        // 数字の付かない lang は普通の語として判定する
+        assert_eq!(findings, [("lang".to_string(), Rule::UnknownWord)]);
     }
 
     #[test]
