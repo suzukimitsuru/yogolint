@@ -4,7 +4,6 @@ include = ["crates/**"]
 exclude = ["**/target/**"]
 kinds = ["function", "type", "value", "constant"]
 builtin-dictionaries = ["verbs", "nouns", "abbrev", "deny", "english", "tech"]
-dictionaries = ["dicts/domain.toml"]
 allow-compound-words = false
 min-word-length = 2
 allow-single-letter = ["i", "j", "k", "n", "x", "y"]

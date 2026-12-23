@@ -1,18 +1,34 @@
-//! 設定・辞書と、それらを置いたディレクトリ。CLI と言語サーバーが共有する。
+//! 設定・辞書と、それらを置いたディレクトリ(根)。CLI と言語サーバーが共有する。
+//!
+//! 関連ファイルの名前と置き場所は固定する。
+//!
+//! ```text
+//! yogolint.toml              設定
+//! .yogolint/baseline.json    ベースライン
+//! .yogolint/dicts/domain.toml  ドメイン辞書(読む辞書はこれだけ)
+//! .yogolint/dicts/general/   標準辞書の書き出し先(参照用。読まない)
+//! ```
 
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use yogolint_core::dict::DictFile;
 use yogolint_core::extract::Extraction;
-use yogolint_core::{Config, Dictionary, Language, Linter, Severity};
+use yogolint_core::{Config, Dictionary, Language, Layer, Linter, Severity};
 
-use crate::baseline;
 use crate::files::{self, Filter, SourceFile};
 use crate::output::FileFinding;
 
-const CONFIG_FILE: &str = "yogolint.toml";
+pub const CONFIG_FILE: &str = "yogolint.toml";
+const DIRECTORY: &str = ".yogolint";
+pub const BASELINE_FILE: &str = ".yogolint/baseline.json";
+pub const DOMAIN_DICTIONARY_FILE: &str = ".yogolint/dicts/domain.toml";
+/// 標準辞書の書き出し先
+const GENERAL_DICTIONARIES: &str = ".yogolint/dicts/general";
+/// 0.7.0 までのベースラインの名前
+pub const OLD_BASELINE_FILE: &str = ".yogolint-baseline.json";
 
 pub struct Workspace {
     pub base_dir: PathBuf,
@@ -24,15 +40,15 @@ pub struct Workspace {
 type Extracted = (PathBuf, Language, String, Extraction);
 
 impl Workspace {
-    /// CLI: 指定の設定ファイル、無ければカレントディレクトリの yogolint.toml、それも無ければ既定値
+    /// CLI: 指定の設定ファイル、無ければカレントディレクトリから親をたどって見つけた根の設定
     pub fn load(config_path: Option<&Path>) -> Result<Workspace> {
         match config_path {
             Some(path) => Workspace::from_config(read_config(path)?, parent_dir(path)),
-            None => Workspace::load_dir(Path::new(".")),
+            None => Workspace::load_dir(&current_root()?),
         }
     }
 
-    /// ディレクトリの yogolint.toml。無ければ既定値で、そのディレクトリを基準にする
+    /// 根の yogolint.toml。無ければ既定値で、そのディレクトリを基準にする
     pub fn load_dir(directory: &Path) -> Result<Workspace> {
         let path = directory.join(CONFIG_FILE);
         let config = if path.is_file() {
@@ -44,13 +60,15 @@ impl Workspace {
     }
 
     fn from_config(config: Config, base_dir: PathBuf) -> Result<Workspace> {
-        let mut user_files = Vec::new();
-        for dictionary in &config.dictionaries {
-            let path = base_dir.join(dictionary);
-            let text = fs::read_to_string(&path).with_context(|| format!("辞書 {} を読めない", path.display()))?;
-            user_files.push(DictFile::parse(&path.display().to_string(), &text)?);
+        let old_baseline = base_dir.join(OLD_BASELINE_FILE);
+        if old_baseline.is_file() {
+            bail!(
+                "{} は 0.8.0 で {BASELINE_FILE} に変わった。ファイルを移す",
+                old_baseline.display()
+            );
         }
-        let dictionary = Dictionary::load(&config.builtin_dictionaries, &user_files)?;
+        let domain = read_domain_dictionary(&base_dir.join(DOMAIN_DICTIONARY_FILE))?;
+        let dictionary = Dictionary::load(&config.builtin_dictionaries, domain.as_ref())?;
         config.validate(&dictionary).map_err(anyhow::Error::msg)?;
         Ok(Workspace {
             base_dir,
@@ -71,14 +89,8 @@ impl Workspace {
         Filter::new(&self.base_dir, &self.config, &self.languages()?)
     }
 
-    /// ベースラインのファイル(設定の `baseline`。無ければ既定の名前)
     pub fn baseline_path(&self) -> PathBuf {
-        let name = self.config.baseline.as_deref().unwrap_or(baseline::DEFAULT_FILE);
-        if self.base_dir == Path::new(".") {
-            PathBuf::from(name)
-        } else {
-            self.base_dir.join(name)
-        }
+        in_directory(&self.base_dir, BASELINE_FILE)
     }
 
     /// 対象ファイルを全て検査し、(報告, 検査したファイル) を返す。
@@ -134,6 +146,66 @@ pub fn reported(findings: Vec<FileFinding>) -> Vec<FileFinding> {
         .into_iter()
         .filter(|finding| finding.finding.severity != Severity::None)
         .collect()
+}
+
+/// ディレクトリから親をたどり、yogolint.toml か .yogolint/ が最初に見つかったディレクトリまでの段数
+fn root_depth(directory: &Path) -> Option<usize> {
+    directory
+        .ancestors()
+        .position(|ancestor| ancestor.join(CONFIG_FILE).is_file() || ancestor.join(DIRECTORY).is_dir())
+}
+
+/// ディレクトリを含む根。見つからなければ、そのディレクトリ
+pub fn find_root(directory: &Path) -> PathBuf {
+    root_depth(directory)
+        .and_then(|depth| directory.ancestors().nth(depth))
+        .unwrap_or(directory)
+        .to_path_buf()
+}
+
+/// カレントディレクトリを含む根。報告のパスを短くするため、`.`・`..`・`../..` の形で返す
+fn current_root() -> Result<PathBuf> {
+    let current = std::env::current_dir().context("カレントディレクトリが分からない")?;
+    Ok(match root_depth(&current) {
+        None | Some(0) => PathBuf::from("."),
+        Some(depth) => std::iter::repeat_n("..", depth).collect(),
+    })
+}
+
+/// 標準辞書を書き出すディレクトリ
+pub fn general_dictionaries_dir(config_path: Option<&Path>) -> Result<PathBuf> {
+    let root = match config_path {
+        Some(path) => parent_dir(path),
+        None => current_root()?,
+    };
+    Ok(in_directory(&root, GENERAL_DICTIONARIES))
+}
+
+/// `./` を付けずにつなぐ
+fn in_directory(directory: &Path, name: &str) -> PathBuf {
+    if directory == Path::new(".") {
+        PathBuf::from(name)
+    } else {
+        directory.join(name)
+    }
+}
+
+/// ドメイン辞書。ファイルが無ければ None
+fn read_domain_dictionary(path: &Path) -> Result<Option<DictFile>> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error).with_context(|| format!("辞書 {} を読めない", path.display())),
+    };
+    let file = DictFile::parse(&path.display().to_string(), &text)?;
+    if file.layer != Layer::Domain {
+        bail!(
+            "{} の layer が {} になっている。利用者の辞書は layer = \"domain\" にする(標準辞書の層は差し替えられない)",
+            path.display(),
+            file.layer.as_str()
+        );
+    }
+    Ok(Some(file))
 }
 
 fn read_config(path: &Path) -> Result<Config> {

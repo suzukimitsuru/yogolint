@@ -13,8 +13,6 @@ use yogolint_core::Rule;
 
 use crate::output::{FileFinding, display_path};
 
-/// 設定に `baseline` が無いときのファイル名(設定ファイルのあるディレクトリからの相対パス)
-pub const DEFAULT_FILE: &str = ".yogolint-baseline.json";
 const VERSION: u32 = 1;
 
 #[derive(Serialize, Deserialize)]
@@ -99,6 +97,9 @@ impl Baseline {
     }
 
     pub fn write(&self, path: &Path) -> Result<()> {
+        if let Some(directory) = path.parent() {
+            fs::create_dir_all(directory).with_context(|| format!("{} を作れない", directory.display()))?;
+        }
         let text = serde_json::to_string_pretty(self)? + "\n";
         fs::write(path, text).with_context(|| format!("ベースライン {} に書けない", path.display()))
     }

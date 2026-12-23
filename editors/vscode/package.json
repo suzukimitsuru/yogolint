@@ -29,7 +29,9 @@
     "onLanguage:typescriptreact",
     "onLanguage:python",
     "onLanguage:java",
-    "workspaceContains:**/yogolint.toml"
+    "workspaceContains:**/yogolint.toml",
+    "workspaceContains:**/.yogolint/baseline.json",
+    "workspaceContains:**/.yogolint/dicts/domain.toml"
   ],
   "main": "./dist/extension.js",
   "contributes": {

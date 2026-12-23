@@ -802,12 +802,12 @@ layer = "domain"
 [[terms]]
 word = "order"
 pos = "noun"
-ja = "注文"
+description = "注文"
 forms = ["orders"]
 "#,
         )
         .unwrap();
-        let dictionary = Dictionary::load(&config.builtin_dictionaries.clone(), &[domain]).unwrap();
+        let dictionary = Dictionary::load(&config.builtin_dictionaries.clone(), Some(&domain)).unwrap();
         Linter::new(config, dictionary)
     }
 
@@ -1330,7 +1330,7 @@ allow = ["noun"]
         )
         .unwrap();
         let config = Config::default();
-        let dictionary = Dictionary::load(&config.builtin_dictionaries.clone(), &[domain]).unwrap();
+        let dictionary = Dictionary::load(&config.builtin_dictionaries.clone(), Some(&domain)).unwrap();
         let findings: Vec<(String, Rule)> = Linter::new(config, dictionary)
             .check_source(
                 Language::Rust,

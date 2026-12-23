@@ -99,11 +99,11 @@ fn config_include_exclude_and_domain_dictionary() {
     let directory = project(&[
         (
             "yogolint.toml",
-            "include = [\"src/**\"]\nexclude = [\"**/generated/**\"]\ndictionaries = [\"dicts/domain.toml\"]\n",
+            "include = [\"src/**\"]\nexclude = [\"**/generated/**\"]\n",
         ),
         (
-            "dicts/domain.toml",
-            "version = 1\nlayer = \"domain\"\n[[terms]]\nword = \"shukka\"\npos = \"noun\"\nja = \"出荷\"\n",
+            ".yogolint/dicts/domain.toml",
+            "version = 1\nlayer = \"domain\"\n[[terms]]\nword = \"shukka\"\npos = \"noun\"\ndescription = \"出荷\"\n",
         ),
         ("src/lib.rs", "struct ShukkaDate;\n"),
         ("src/generated/out.rs", "struct Kingaku;\n"),
@@ -173,68 +173,93 @@ fn words_writes_domain_dictionary_draft() {
     assert_eq!(output.status.code(), Some(0));
     let draft = stdout(&output);
     // 下書きはそのまま辞書として読める
-    fs::write(directory.path().join("domain.toml"), &draft).unwrap();
-    fs::write(
-        directory.path().join("yogolint.toml"),
-        "dictionaries = [\"domain.toml\"]\n",
-    )
-    .unwrap();
+    let dictionaries = directory.path().join(".yogolint/dicts");
+    fs::create_dir_all(&dictionaries).unwrap();
+    fs::write(dictionaries.join("domain.toml"), &draft).unwrap();
     let output = yogolint(directory.path(), &["check"]);
     assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
     assert!(!stdout(&output).contains("[unknown-word]"), "{draft}");
 }
 
 #[test]
-fn dicts_export_respects_force() {
-    let directory = project(&[]);
-    let output = yogolint(directory.path(), &["dicts", "export", "--layer", "verbs,deny"]);
-    assert!(output.status.success());
-    let verbs = fs::read_to_string(directory.path().join("dicts/general-verbs.toml")).unwrap();
-    assert!(verbs.starts_with("# yogolint "));
-    assert!(directory.path().join("dicts/deny.toml").exists());
-    assert!(!directory.path().join("dicts/abbrev.toml").exists());
-
-    fs::write(directory.path().join("dicts/deny.toml"), "edited").unwrap();
-    let output = yogolint(directory.path(), &["dicts", "export", "--layer", "deny"]);
-    assert_eq!(output.status.code(), Some(1));
+fn dicts_export_writes_read_only_references() {
+    let directory = project(&[("src/lib.rs", "struct OrderMgr;\n"), ("yogolint.toml", "")]);
+    let general = directory.path().join(".yogolint/dicts/general");
+    let export = |current: &Path, args: &[&str]| {
+        let output = yogolint(current, &[&["dicts", "export"], args].concat());
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        stdout(&output)
+    };
+    // 下位のディレクトリで実行しても、根に書き出す
+    let written = export(&directory.path().join("src"), &["--layer", "verbs,deny"]);
     assert_eq!(
-        fs::read_to_string(directory.path().join("dicts/deny.toml")).unwrap(),
-        "edited"
+        written,
+        "../.yogolint/dicts/general/verbs.toml\n../.yogolint/dicts/general/deny.toml\n"
     );
-    assert!(
-        yogolint(directory.path(), &["dicts", "export", "--layer", "deny", "--force"])
-            .status
-            .success()
-    );
-    assert_ne!(
-        fs::read_to_string(directory.path().join("dicts/deny.toml")).unwrap(),
-        "edited"
-    );
+    let deny = general.join("deny.toml");
+    let exported = fs::read_to_string(&deny).unwrap();
+    assert!(exported.starts_with("# yogolint ") && exported.contains("参照用"));
+    assert!(fs::metadata(&deny).unwrap().permissions().readonly());
+    assert!(!general.join("abbrev.toml").exists());
+
+    // 読み取り専用のファイルも置き換える
+    export(directory.path(), &[]);
+    assert_eq!(fs::read_to_string(&deny).unwrap(), exported);
+    assert_eq!(fs::read_dir(&general).unwrap().count(), 6);
+
+    // 書き出したファイルは、壊れていても検査に影響しない
+    fs::remove_file(general.join("tech.toml")).unwrap();
+    fs::write(general.join("tech.toml"), "broken").unwrap();
+    let text = stdout(&yogolint(directory.path(), &["check"]));
+    assert!(text.contains("[denied-word]"), "{text}");
 }
 
 #[test]
-fn exported_dictionary_replaces_builtin_layer() {
-    let directory = project(&[("src/lib.rs", "struct OrderMgr;\n")]);
-    assert!(
-        yogolint(directory.path(), &["dicts", "export", "--layer", "deny"])
-            .status
-            .success()
+fn finds_root_in_parent_directories() {
+    let directory = project(&[
+        (
+            ".yogolint/dicts/domain.toml",
+            "version = 1\nlayer = \"domain\"\n[[terms]]\nword = \"shukka\"\npos = \"noun\"\n",
+        ),
+        ("src/order/lib.rs", "struct ShukkaDate;\nstruct OrderMgr;\n"),
+    ]);
+    // yogolint.toml が無くても、.yogolint/ があれば根とする
+    let current = directory.path().join("src/order");
+    let text = stdout(&yogolint(&current, &["check"]));
+    assert!(text.starts_with("../../src/order/lib.rs:2:13"), "{text}");
+    assert!(!text.contains("ShukkaDate"), "{text}");
+    let text = stdout(&yogolint(&current, &["check", "lib.rs"]));
+    assert!(text.starts_with("lib.rs:2:13"), "{text}");
+
+    // 根で記録したベースラインは、下位のディレクトリでも効く
+    assert!(yogolint(directory.path(), &["baseline"]).status.success());
+    assert_eq!(stdout(&yogolint(&current, &["check"])), "");
+
+    // 近い方の根を使う
+    fs::write(current.join("yogolint.toml"), "").unwrap();
+    let text = stdout(&yogolint(&current, &["check"]));
+    assert!(text.contains("ShukkaDate"), "{text}");
+}
+
+#[test]
+fn old_layout_shows_how_to_move() {
+    let fails_with = |files: &[(&str, &str)], expected: &str| {
+        let directory = project(files);
+        let output = yogolint(directory.path(), &["check"]);
+        let error = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert_eq!(output.status.code(), Some(2), "{error}");
+        assert!(error.contains(expected), "{error}");
+    };
+    fails_with(&[(".yogolint-baseline.json", "{}")], ".yogolint/baseline.json");
+    fails_with(
+        &[("yogolint.toml", "dictionaries = [\"dicts/domain.toml\"]\n")],
+        ".yogolint/dicts/domain.toml",
     );
-    let path = directory.path().join("dicts/deny.toml");
-    let edited = fs::read_to_string(&path)
-        .unwrap()
-        .replace("avoid = [\"mgr\", \"management\"]", "");
-    fs::write(&path, edited).unwrap();
-    fs::write(
-        directory.path().join("yogolint.toml"),
-        "dictionaries = [\"dicts/deny.toml\"]\n",
-    )
-    .unwrap();
-    let text = stdout(&yogolint(directory.path(), &["check"]));
-    assert!(
-        text.contains("[unknown-word]") && !text.contains("[denied-word]"),
-        "{text}"
+    fails_with(
+        &[(".yogolint/dicts/domain.toml", "version = 1\nlayer = \"deny\"\n")],
+        "layer = \"domain\"",
     );
+    fails_with(&[(".yogolint/dicts/domain.toml", "")], "空");
 }
 
 #[test]
@@ -245,7 +270,7 @@ fn baseline_hides_recorded_findings_only() {
     )]);
     let output = yogolint(directory.path(), &["baseline"]);
     assert!(output.status.success());
-    assert!(directory.path().join(".yogolint-baseline.json").is_file());
+    assert!(directory.path().join(".yogolint/baseline.json").is_file());
     let output = yogolint(directory.path(), &["check", "--max-warnings", "0"]);
     assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
     assert_eq!(stdout(&output), "");

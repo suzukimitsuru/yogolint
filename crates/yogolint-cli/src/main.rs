@@ -8,8 +8,8 @@ mod output;
 mod sarif;
 mod workspace;
 
-use std::collections::HashMap;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -21,12 +21,12 @@ use yogolint_core::{Layer, Rule};
 use crate::baseline::Baseline;
 use crate::diff::ChangedLines;
 use crate::output::Summary;
-use crate::workspace::{Workspace, reported};
+use crate::workspace::{Workspace, general_dictionaries_dir, reported};
 
 #[derive(Parser)]
 #[command(name = "yogolint", version, about = "定義名の語彙を用語辞書で検査する")]
 struct Cli {
-    /// 設定ファイル(既定はカレントディレクトリの yogolint.toml。無ければ既定値)
+    /// 設定ファイル(既定は、カレントディレクトリから親をたどって見つけた yogolint.toml。無ければ既定値)
     #[arg(long, global = true)]
     config: Option<PathBuf>,
 
@@ -49,7 +49,7 @@ enum Command {
         #[arg(long, value_name = "REF")]
         diff: Option<String>,
     },
-    /// 今ある報告をベースラインに記録する。以後の check は、記録した報告を除いて報告する
+    /// 今ある報告をベースライン(.yogolint/baseline.json)に記録する。以後の check は、記録した報告を除いて報告する
     Baseline,
     /// 未知語を出現回数の多い順に一覧する。`--format toml` でドメイン辞書の下書きを出す
     Words {
@@ -71,17 +71,12 @@ enum Command {
 
 #[derive(Subcommand)]
 enum DictsCommand {
-    /// 埋め込みの標準辞書を TOML ファイルに書き出す
+    /// 埋め込みの標準辞書を、参照用の読み取り専用のファイルとして .yogolint/dicts/general/ に書き出す。
+    /// yogolint は、書き出したファイルを読み込まない
     Export {
-        /// 出力先ディレクトリ
-        #[arg(long, default_value = "dicts")]
-        out: PathBuf,
         /// 書き出す層(カンマ区切り。既定は全て)
         #[arg(long, value_delimiter = ',')]
         layer: Vec<String>,
-        /// 同名のファイルを上書きする
-        #[arg(long)]
-        force: bool,
     },
 }
 
@@ -178,12 +173,12 @@ fn run(cli: Cli) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Command::Dicts {
-            command: DictsCommand::Export { out, layer, force },
-        } => export_dicts(&out, &layer, force),
+            command: DictsCommand::Export { layer },
+        } => export_dicts(&general_dictionaries_dir(cli.config.as_deref())?, &layer),
     }
 }
 
-fn export_dicts(out: &Path, layer_names: &[String], force: bool) -> Result<ExitCode> {
+fn export_dicts(directory: &Path, layer_names: &[String]) -> Result<ExitCode> {
     let layers: Vec<Layer> = if layer_names.is_empty() {
         Layer::ALL
             .into_iter()
@@ -201,29 +196,36 @@ fn export_dicts(out: &Path, layer_names: &[String], force: bool) -> Result<ExitC
             })
             .collect::<Result<_>>()?
     };
-    fs::create_dir_all(out).with_context(|| format!("{} を作れない", out.display()))?;
-    let mut skipped = HashMap::new();
+    fs::create_dir_all(directory).with_context(|| format!("{} を作れない", directory.display()))?;
     for layer in layers {
-        let path = out.join(layer.file_name());
-        if path.exists() && !force {
-            skipped.insert(layer, path);
-            continue;
-        }
-        let text = builtin_text(layer).unwrap_or_default();
+        let path = directory.join(layer.file_name());
         let header = format!(
-            "# yogolint {} の標準辞書({} 層)から書き出した。\n# yogolint.toml の dictionaries に指定すると、同じ層の標準辞書の代わりに使われる。\n",
+            "# yogolint {} の標準辞書({} 層)。参照用で、yogolint はこのファイルを読み込まない。\n# 語を足す・変えるには、.yogolint/dicts/domain.toml に書く。\n",
             env!("CARGO_PKG_VERSION"),
             layer.as_str()
         );
-        fs::write(&path, format!("{header}{text}")).with_context(|| format!("{} に書けない", path.display()))?;
-        println!("{}", path.display());
+        let text = builtin_text(layer).unwrap_or_default();
+        write_read_only(&path, &format!("{header}{text}")).with_context(|| format!("{} に書けない", path.display()))?;
+        println!("{}", output::display_path(&path));
     }
-    for path in skipped.values() {
-        eprintln!("yogolint: {} は既にある(上書きするには --force)", path.display());
+    Ok(ExitCode::SUCCESS)
+}
+
+/// 読み取り専用のファイルを書く。前に書いたファイルがあれば置き換える
+fn write_read_only(path: &Path, text: &str) -> io::Result<()> {
+    if path.exists() {
+        // Windows では、読み取り専用のファイルを消せない
+        #[cfg(windows)]
+        {
+            let mut permissions = fs::metadata(path)?.permissions();
+            #[allow(clippy::permissions_set_readonly_false)]
+            permissions.set_readonly(false);
+            fs::set_permissions(path, permissions)?;
+        }
+        fs::remove_file(path)?;
     }
-    Ok(if skipped.is_empty() {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::from(1)
-    })
+    fs::write(path, text)?;
+    let mut permissions = fs::metadata(path)?.permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(path, permissions)
 }
