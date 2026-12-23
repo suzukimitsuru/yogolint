@@ -52,9 +52,9 @@ cargo install --path crates/yogolint-cli   # このリポジトリから
 
 ```sh
 yogolint check [paths]            # 検査する(--format text|json|sarif、--max-warnings N、--diff origin/main)
-yogolint baseline                 # 今ある報告を .yogolint-baseline.json に記録し、以後の check で除く
+yogolint baseline                 # 今ある報告を .yogolint-baseline.json に記録し、以後の check で除く(下の「既存のコードに導入する」)
 yogolint words [paths]            # 未知語を出現回数の多い順に一覧する(--format toml でドメイン辞書の下書き)
-yogolint dicts export             # 埋め込みの標準辞書を dicts/ に書き出す(--out、--layer、--force)
+yogolint dicts export             # 埋め込みの標準辞書を dicts/ に書き出す(--out、--layer、--force。下の「標準辞書を変える」)
 yogolint lsp                      # 言語サーバーとして動く(エディタが起動する)
 ```
 
@@ -64,6 +64,33 @@ src/order/model.rs:9:3   warning  shukka_date shukka: 未知語                 
 ```
 
 終了コード: エラーが1件以上なら 1、警告だけなら 0(`--max-warnings` を超えたら 1)、設定や辞書の誤りは 2。
+
+### 既存のコードに導入する(ベースライン)
+
+既存のコードに yogolint を入れると、今ある名前がまとめて報告され、これから書く名前の違反が埋もれる。ベースラインは、今ある報告を記録しておき、**以後は新しい報告だけを出す**ためのファイルである。既存の名前は、都合のよいときに少しずつ直せる。
+
+「動作の例」の `src/order.ts` で記録すると、報告は0件になる:
+
+```console
+$ yogolint baseline
+.yogolint-baseline.json に 3 件の報告を記録した
+$ yogolint check
+1 ファイル: エラー 0 件、警告 0 件、情報 0 件(ベースラインに記録した 3 件を除く)
+```
+
+4行目に `class StockMgr {}` を足すと、それだけを報告する:
+
+```console
+$ yogolint check
+src/order.ts:4:12  warning  StockMgr  mgr: 禁止語 manager の異表記。「管理するもの」以上の意味がなく、無関係な処理が集まる(候補: 責務を表す名詞(Repository, Pool, Registry))  [denied-word]
+1 ファイル: エラー 0 件、警告 1 件、情報 0 件(ベースラインに記録した 3 件を除く)
+```
+
+- `.yogolint-baseline.json` はリポジトリにコミットし、手元と CI で同じものを使う。手で編集しない
+- 記録は「ファイル・識別子・規則・語」の組と件数なので、行がずれても外れない。ファイルや識別子の名前を変えると、新しい報告として出る
+- 記録した名前を直したら、`yogolint baseline` で記録し直してコミットする。直した分が残っていれば、`check` が知らせる
+- 記録し直すと、その時点の報告を全て記録する。新しい違反まで記録しないよう、先に直しておく
+- 使うのをやめるなら、`.yogolint-baseline.json` を消す
 
 ### GitHub のコードスキャンに載せる
 
@@ -187,6 +214,39 @@ yogolint words --format toml > dicts/domain.toml
 [numbers]
 issue = ["lang", "jira"]
 ```
+
+## 標準辞書を変える(`yogolint dicts export`)
+
+標準辞書は実行ファイルに埋め込んであり、そのままでは中身を見ることも変えることもできない。`yogolint dicts export` は、標準辞書を TOML ファイルに書き出し、**中身を確かめたり、層ごと自分の辞書に差し替えたりする**ためのコマンドである。書き出しただけでは検査に使われない。
+
+次の用途なら、書き出さなくてよい:
+
+- 業務の用語を許す → ドメイン辞書に登録する
+- 禁止語や避ける同義語を足す → ドメイン辞書に `[[deny]]` の項目や、`[[terms]]` の `avoid` を書く
+- 特定の語だけ、禁止語や避ける同義語として報告しない → `yogolint.toml` の `ignore-words` に書く(禁止語は、ドメイン辞書に登録しても報告される)
+- ある層を全く使わない → `yogolint.toml` の `builtin-dictionaries` から外す
+
+標準辞書にある禁止語の理由・候補・重大度を書き換えるなど、層の今の中身を変えるときに書き出す(同じ禁止語をドメイン辞書に書いても、標準辞書の項目が使われる)。禁止語の層(deny)を変える手順:
+
+1. 変える層だけを書き出す
+
+   ```console
+   $ yogolint dicts export --layer deny
+   dicts/deny.toml
+   ```
+
+2. `dicts/deny.toml` を編集する
+3. `yogolint.toml` に `dictionaries = ["dicts/deny.toml"]` と書く。既にドメイン辞書があれば並べて書く。以後は、埋め込みの deny 層の代わりにこのファイルを使う
+4. `dicts/deny.toml` と `yogolint.toml` をコミットする
+
+差し替えた層には、yogolint の版を上げても標準辞書の更新が届かない。そのため、変えない層は `dictionaries` に書かない。版を上げたら、新しい標準辞書を別のフォルダに書き出して差分を見て、要る変更を写す:
+
+```sh
+yogolint dicts export --layer deny --out new-dicts
+diff dicts/deny.toml new-dicts/deny.toml
+```
+
+同名のファイルがあれば、上書きせずに終了コード 1 で終わる。`--force` を付けると上書きし、編集した内容は失われる。
 
 ## ライセンス
 
