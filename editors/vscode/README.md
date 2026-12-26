@@ -22,7 +22,15 @@ function printShukkaDate() {}
 
 書式(PascalCase・camelCase)はどれも正しいのに、`OrderMgr` の mgr は禁止語、`retrieveOrder` の retrieve は避ける同義語、`printShukkaDate` の shukka は辞書にない語として報告されます。報告のコード(`denied-word` など)から、[規則の一覧](https://github.com/suzukimitsuru/yogolint#規則)を開けます。
 
+## 未知語をドメイン辞書に加える
+
 `shukka` のような業務の用語は、ドメイン辞書に登録すれば報告されなくなります。
+
+1. 未知語の波線にカーソルを置き、クイックフィックス(電球のアイコン、または `Ctrl+.`・macOS では `Cmd+.`)を開きます
+2. 「shukka を名詞としてドメイン辞書に加える」を選びます。動詞・形容詞も選べます
+3. `.yogolint/dicts/domain.toml` の末尾に項目が加わり、保存されます。カーソルが `description` に移るので、訳語や説明を書いて保存します
+
+辞書が無ければ作ります。既に書いてあるコメントや項目の並びは変えません。辞書に保存していない変更があれば、一緒に保存されます。
 
 ```toml
 # .yogolint/dicts/domain.toml

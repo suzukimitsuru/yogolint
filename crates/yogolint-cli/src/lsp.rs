@@ -6,6 +6,8 @@
 //! - 設定・辞書・ベースラインが変わったら(`workspace/didChangeWatchedFiles`)、読み直して開いている全文書を検査し直す
 //! - ワークスペースにフォルダを加えたり外したりしたら(`workspace/didChangeWorkspaceFolders`)、その分を読み、
 //!   開いている全文書を検査し直す
+//! - 未知語の報告には、ドメイン辞書に加えるクイックフィックスを出す(`textDocument/codeAction`)。項目の文と
+//!   書く場所だけを決め、書き込みはクライアントのコマンド `yogolint.addTerm` に任せる(辞書を編集中かもしれないため)
 //! - ベースラインに記録した報告は、情報として出す(CI では報告しないが、エディタでは見えるようにする)
 //! - 位置は UTF-16 の単位で送る(LSP の既定)
 
@@ -16,12 +18,13 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, RequestId, Response};
 use lsp_types::{
-    CodeDescription, Diagnostic, DiagnosticSeverity, DidChangeTextDocumentParams, DidChangeWorkspaceFoldersParams,
-    DidCloseTextDocumentParams, DidOpenTextDocumentParams, InitializeParams, MessageType, NumberOrString, Position,
-    PublishDiagnosticsParams, Range, ShowMessageParams, Uri, WorkspaceFolder,
+    CodeAction, CodeActionKind, CodeActionParams, CodeDescription, Command, Diagnostic, DiagnosticSeverity,
+    DidChangeTextDocumentParams, DidChangeWorkspaceFoldersParams, DidCloseTextDocumentParams,
+    DidOpenTextDocumentParams, InitializeParams, MessageType, NumberOrString, Position, PublishDiagnosticsParams,
+    Range, ShowMessageParams, Uri, WorkspaceFolder,
 };
 use serde_json::json;
-use yogolint_core::{Finding, Linter, Severity};
+use yogolint_core::{Finding, Linter, Rule, Severity};
 
 use crate::baseline::Baseline;
 use crate::files::Filter;
@@ -32,6 +35,13 @@ use crate::workspace::{
 
 /// 文書の変更をまとめる時間
 const CHANGE_DELAY: Duration = Duration::from_millis(300);
+/// 設定・辞書・ベースラインの変更をまとめる時間。1回の保存を、監視と拡張の両方が知らせることがある
+const RELOAD_DELAY: Duration = Duration::from_millis(100);
+/// ドメイン辞書に項目を加える、クライアントのコマンド。initialize の `initializationOptions.addTermCommand` が
+/// true のクライアントだけが持つ
+const ADD_TERM_COMMAND: &str = "yogolint.addTerm";
+/// クイックフィックスで選べる品詞: (辞書に書く名前, 表示)
+const TERM_PARTS_OF_SPEECH: [(&str, &str); 3] = [("noun", "名詞"), ("verb", "動詞"), ("adjective", "形容詞")];
 /// README の「規則」の節
 const RULES_URL: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "#%E8%A6%8F%E5%89%87");
 
@@ -39,10 +49,16 @@ pub fn run(config_path: Option<&Path>) -> Result<()> {
     let (connection, io_threads) = Connection::stdio();
     let (id, params) = connection.initialize_start()?;
     let params: InitializeParams = serde_json::from_value(params).context("initialize の引数が不正")?;
+    let supports_add_term = params
+        .initialization_options
+        .as_ref()
+        .and_then(|options| options.get("addTermCommand")?.as_bool())
+        .unwrap_or(false);
     let result = json!({
         "capabilities": {
             // 文書の内容を毎回全て受け取る
             "textDocumentSync": { "openClose": true, "change": 1 },
+            "codeActionProvider": if supports_add_term { json!({ "codeActionKinds": ["quickfix"] }) } else { json!(false) },
             "workspace": { "workspaceFolders": { "supported": true, "changeNotifications": true } },
         },
         "serverInfo": { "name": "yogolint", "version": env!("CARGO_PKG_VERSION") },
@@ -169,6 +185,8 @@ struct Server<'a> {
     documents: HashMap<String, Document>,
     /// 検査を待つ文書と、検査する時刻
     pending: HashMap<String, Instant>,
+    /// 設定・辞書・ベースラインを読み直す時刻
+    reload_at: Option<Instant>,
 }
 
 impl<'a> Server<'a> {
@@ -182,6 +200,7 @@ impl<'a> Server<'a> {
                 .collect(),
             documents: HashMap::new(),
             pending: HashMap::new(),
+            reload_at: None,
         }
     }
 
@@ -190,6 +209,7 @@ impl<'a> Server<'a> {
             let timeout = self
                 .pending
                 .values()
+                .chain(self.reload_at.as_ref())
                 .min()
                 .map(|deadline| deadline.saturating_duration_since(Instant::now()))
                 .unwrap_or(Duration::from_secs(3600));
@@ -198,7 +218,7 @@ impl<'a> Server<'a> {
                     if self.connection.handle_shutdown(&request)? {
                         return Ok(());
                     }
-                    self.reply_unsupported(request)?;
+                    self.handle_request(request)?;
                 }
                 Ok(Message::Notification(notification)) => {
                     if notification.method == "exit" {
@@ -211,8 +231,80 @@ impl<'a> Server<'a> {
                 Err(error) if error.is_timeout() => {}
                 Err(_) => return Ok(()),
             }
+            if self.reload_at.is_some_and(|deadline| deadline <= Instant::now()) {
+                self.reload()?;
+            }
             self.publish_due()?;
         }
+    }
+
+    fn handle_request(&self, request: Request) -> Result<()> {
+        if request.method != "textDocument/codeAction" {
+            return self.reply_unsupported(request);
+        }
+        let response = match serde_json::from_value(request.params) {
+            Ok(params) => Response::new_ok(request.id, self.quick_fixes(params)),
+            Err(error) => Response::new_err(request.id, ErrorCode::InvalidParams as i32, error.to_string()),
+        };
+        self.connection.sender.send(response.into())?;
+        Ok(())
+    }
+
+    /// 文書の検査に使うドメイン辞書の場所。設定を読めていなければ None
+    fn domain_dictionary_url(&self, document: &Document) -> Option<url::Url> {
+        let project = &self.projects[self.project_index(&document.path)?];
+        let base_dir = &project.state.as_ref().ok()?.base_dir;
+        // 途中にシンボリックリンクがあれば、クライアントの使うパスで返す。リンクをたどった後のパスを返すと、
+        // エディタが同じ辞書を別の文書として開き、保存していない変更が食い違う
+        let path = file_path(&document.uri)?;
+        let base_dir = path
+            .ancestors()
+            .find(|ancestor| canonical(ancestor) == *base_dir)
+            .unwrap_or(base_dir);
+        url::Url::from_file_path(base_dir.join(DOMAIN_DICTIONARY_FILE)).ok()
+    }
+
+    /// 未知語をドメイン辞書に加えるクイックフィックス。語ごとに、品詞の数だけ出す
+    fn quick_fixes(&self, params: CodeActionParams) -> Vec<CodeAction> {
+        let is_requested = params.context.only.is_none_or(|kinds| {
+            kinds
+                .iter()
+                .any(|kind| [CodeActionKind::EMPTY, CodeActionKind::QUICKFIX].contains(kind))
+        });
+        let dictionary = self
+            .documents
+            .get(params.text_document.uri.as_str())
+            .and_then(|document| self.domain_dictionary_url(document));
+        let Some(dictionary) = dictionary.filter(|_| is_requested) else {
+            return Vec::new();
+        };
+        params
+            .context
+            .diagnostics
+            .iter()
+            .filter_map(|diagnostic| Some((diagnostic, unknown_word(diagnostic)?)))
+            .flat_map(|(diagnostic, word)| {
+                TERM_PARTS_OF_SPEECH.map(|(pos, label)| {
+                    let title = format!("{word} を{label}としてドメイン辞書に加える");
+                    CodeAction {
+                        title: title.clone(),
+                        kind: Some(CodeActionKind::QUICKFIX),
+                        diagnostics: Some(vec![diagnostic.clone()]),
+                        command: Some(Command {
+                            title,
+                            command: ADD_TERM_COMMAND.to_string(),
+                            arguments: Some(vec![json!({
+                                "dictionary": dictionary.as_str(),
+                                // 辞書が無いか空なら、初めに書く
+                                "header": "version = 1\nlayer = \"domain\"\n",
+                                "entry": format!("[[terms]]\nword = \"{word}\"\npos = \"{pos}\"\ndescription = \"\"\n"),
+                            })]),
+                        }),
+                        ..CodeAction::default()
+                    }
+                })
+            })
+            .collect()
     }
 
     fn handle_notification(&mut self, notification: Notification) -> Result<()> {
@@ -256,7 +348,7 @@ impl<'a> Server<'a> {
                     self.send_diagnostics(params.text_document.uri, Vec::new(), None)?;
                 }
             }
-            "workspace/didChangeWatchedFiles" => self.reload()?,
+            "workspace/didChangeWatchedFiles" => self.reload_at = Some(Instant::now() + RELOAD_DELAY),
             "workspace/didChangeWorkspaceFolders" => {
                 let params: DidChangeWorkspaceFoldersParams = serde_json::from_value(notification.params)?;
                 let roots = |folders: Vec<WorkspaceFolder>| -> Vec<PathBuf> {
@@ -275,6 +367,7 @@ impl<'a> Server<'a> {
 
     /// 設定・辞書・ベースラインを読み直し、開いている全文書を検査し直す
     fn reload(&mut self) -> Result<()> {
+        self.reload_at = None;
         let roots: Vec<_> = self
             .projects
             .drain(..)
@@ -332,18 +425,20 @@ impl<'a> Server<'a> {
         Ok(())
     }
 
+    /// 文書を含むフォルダのうち、最も深いもの
+    fn project_index(&self, path: &Path) -> Option<usize> {
+        (0..self.projects.len())
+            .filter(|&index| path.starts_with(&self.projects[index].root))
+            .max_by_key(|&index| self.projects[index].root.components().count())
+    }
+
     /// 文書を検査して報告を送る
     fn publish(&mut self, key: &str) -> Result<()> {
         let Some(document) = self.documents.get(key) else {
             return Ok(());
         };
-        // 文書を含むフォルダのうち、最も深いもの
-        let project = self
-            .projects
-            .iter_mut()
-            .filter(|project| document.path.starts_with(&project.root))
-            .max_by_key(|project| project.root.components().count());
-        let diagnostics = match project.map(|project| &mut project.state) {
+        let project = self.project_index(&document.path);
+        let diagnostics = match project.map(|index| &mut self.projects[index].state) {
             Some(Ok(loaded)) => diagnose_document(loaded, document),
             _ => Vec::new(),
         };
@@ -480,6 +575,14 @@ fn diagnose_document(loaded: &mut Loaded, document: &Document) -> Vec<Diagnostic
         .collect()
 }
 
+/// 報告が未知語なら、その語。`diagnostic` が `data` に入れた物を読む
+fn unknown_word(diagnostic: &Diagnostic) -> Option<&str> {
+    let is_unknown = diagnostic.code == Some(NumberOrString::String(Rule::UnknownWord.as_str().to_string()));
+    let word = diagnostic.data.as_ref()?.get("word")?.as_str()?;
+    // 辞書の TOML にそのまま書くので、語に使わない文字があれば受け付けない
+    (is_unknown && word.chars().all(char::is_alphanumeric)).then_some(word)
+}
+
 fn diagnostic(lines: &LineIndex, finding: &Finding, recorded: bool) -> Diagnostic {
     let severity = match finding.severity {
         _ if recorded => DiagnosticSeverity::INFORMATION,
@@ -501,6 +604,7 @@ fn diagnostic(lines: &LineIndex, finding: &Finding, recorded: bool) -> Diagnosti
         code_description: RULES_URL.parse().ok().map(|url| CodeDescription { href: url }),
         source: Some("yogolint".to_string()),
         message: text,
+        data: (finding.rule == Rule::UnknownWord).then(|| json!({ "word": finding.word })),
         ..Diagnostic::default()
     }
 }

@@ -67,6 +67,7 @@ impl Client {
             json!({
                 "processId": null,
                 "rootUri": root_uri,
+                "initializationOptions": { "addTermCommand": true },
                 "workspaceFolders": [{ "uri": root_uri, "name": "test" }],
                 "capabilities": {
                     "workspace": { "didChangeWatchedFiles": { "dynamicRegistration": true, "relativePatternSupport": true } }
@@ -348,6 +349,89 @@ fn uses_root_in_parent_directories() {
     let diagnostics = client.diagnostics(&file_uri);
     assert_eq!(diagnostics.len(), 1);
     assert!(diagnostics[0]["message"].as_str().unwrap().contains("shukka"));
+    client.shut_down();
+}
+
+#[test]
+fn offers_to_add_unknown_words_to_the_domain_dictionary() {
+    let directory = project(&[("src/lib.rs", "")]);
+    let file_uri = uri(&directory.path().join("src/lib.rs"));
+    let mut client = Client::start(directory.path());
+    client.open(&file_uri, "struct OrderMgr;\nfn load(shukka: u32) {}\n");
+    let diagnostics = client.diagnostics(&file_uri);
+    assert_eq!(codes(&diagnostics), ["denied-word", "unknown-word"]);
+    let mut quick_fixes = |diagnostics: &[Value], only: Value| {
+        let mut context = json!({ "diagnostics": diagnostics });
+        if !only.is_null() {
+            context["only"] = only;
+        }
+        let params = json!({
+            "textDocument": { "uri": file_uri },
+            "range": diagnostics[0]["range"],
+            "context": context,
+        });
+        let response = client.request("textDocument/codeAction", params);
+        response["result"].as_array().unwrap().clone()
+    };
+    let actions = quick_fixes(&diagnostics, Value::Null);
+    let titles: Vec<&str> = actions.iter().map(|action| action["title"].as_str().unwrap()).collect();
+    assert_eq!(
+        titles,
+        [
+            "shukka を名詞としてドメイン辞書に加える",
+            "shukka を動詞としてドメイン辞書に加える",
+            "shukka を形容詞としてドメイン辞書に加える"
+        ]
+    );
+    // 未知語でない報告と、クイックフィックス以外を求められたときは出さない
+    assert!(quick_fixes(&diagnostics[..1], Value::Null).is_empty());
+    assert!(quick_fixes(&diagnostics, json!(["refactor"])).is_empty());
+    assert_eq!(quick_fixes(&diagnostics, json!(["quickfix"])).len(), 3);
+
+    let argument = &actions[0]["command"]["arguments"][0];
+    let path = directory
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join(".yogolint/dicts/domain.toml");
+    assert_eq!(argument["dictionary"], url_from_path(&path));
+    // 引数の文をつないで書けば、辞書として読め、報告が消える
+    let text = format!(
+        "{}\n{}",
+        argument["header"].as_str().unwrap(),
+        argument["entry"].as_str().unwrap()
+    );
+    assert!(text.contains("word = \"shukka\"\npos = \"noun\"\n"), "{text}");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, text).unwrap();
+    client.notify("workspace/didChangeWatchedFiles", json!({ "changes": [] }));
+    assert_eq!(codes(&client.diagnostics(&file_uri)), ["denied-word"]);
+    client.shut_down();
+}
+
+#[cfg(unix)]
+#[test]
+fn quick_fix_keeps_the_path_used_by_the_client() {
+    let directory = project(&[("order/src/lib.rs", "")]);
+    let root = directory.path().canonicalize().unwrap();
+    std::os::unix::fs::symlink(root.join("order"), root.join("link")).unwrap();
+    // シンボリックリンクのパスで開いた文書には、同じパスの辞書を返す
+    let file_uri = url_from_path(&root.join("link/src/lib.rs"));
+    let mut client = Client::start(&root.join("order"));
+    client.open(&file_uri, "fn load(shukka: u32) {}\n");
+    let diagnostics = client.diagnostics(&file_uri);
+    let response = client.request(
+        "textDocument/codeAction",
+        json!({
+            "textDocument": { "uri": file_uri },
+            "range": diagnostics[0]["range"],
+            "context": { "diagnostics": diagnostics },
+        }),
+    );
+    assert_eq!(
+        response["result"][0]["command"]["arguments"][0]["dictionary"],
+        url_from_path(&root.join("link/.yogolint/dicts/domain.toml"))
+    );
     client.shut_down();
 }
 

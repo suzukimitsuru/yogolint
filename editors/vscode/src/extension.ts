@@ -1,10 +1,11 @@
-// yogolint の VSCode 拡張。`yogolint lsp` を起動するだけの薄いクライアント。
+// yogolint の VSCode 拡張。`yogolint lsp` を起動する薄いクライアント。検査は全て言語サーバーに任せる。
 // 検査の設定は yogolint.toml を言語サーバーと共有し、拡張の設定は有効・無効と実行ファイルのパスだけにする。
 
 import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
-import { LanguageClient, LanguageClientOptions, ServerOptions } from "vscode-languageclient/node";
+import { addTerm, isDomainDictionary } from "./dictionary";
+import { FileChangeType, DidChangeWatchedFilesNotification, LanguageClient, LanguageClientOptions, ServerOptions } from "vscode-languageclient/node";
 
 let client: LanguageClient | undefined;
 let output: vscode.LogOutputChannel | undefined;
@@ -17,6 +18,18 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       if (event.affectsConfiguration("yogolint")) {
         await stop();
         await start(context);
+      }
+    }),
+  );
+  // 言語サーバーが出す、未知語のクイックフィックスから呼ばれる
+  context.subscriptions.push(vscode.commands.registerCommand("yogolint.addTerm", addTerm));
+  context.subscriptions.push(
+    vscode.workspace.onDidSaveTextDocument(async (document) => {
+      // Linux では、`.yogolint/` フォルダと辞書を続けて作ると、VS Code の監視が辞書を見逃すことがある
+      if (isDomainDictionary(document.uri) && client?.isRunning()) {
+        await client.sendNotification(DidChangeWatchedFilesNotification.type, {
+          changes: [{ uri: document.uri.toString(), type: FileChangeType.Changed }],
+        });
       }
     }),
   );
@@ -47,6 +60,7 @@ async function start(context: vscode.ExtensionContext): Promise<void> {
       { scheme: "file", language: "java" },
     ],
     outputChannel: output,
+    initializationOptions: { addTermCommand: true },
   };
   client = new LanguageClient("yogolint", "yogolint", serverOptions, clientOptions);
   try {

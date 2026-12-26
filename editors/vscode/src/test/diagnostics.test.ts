@@ -71,6 +71,45 @@ suite("yogolint", () => {
     await waitFor(view, (found) => found.length === 1);
   });
 
+  test("未知語をクイックフィックスでドメイン辞書に加える", async () => {
+    const view = vscode.Uri.joinPath(folder(), "src", "view.tsx");
+    const dictionary = vscode.Uri.joinPath(folder(), ".yogolint", "dicts", "domain.toml");
+    const addWord = async (word: string, pos: string) => {
+      const [diagnostic] = await waitFor(view, (found) => found.some((item) => item.message.startsWith(`${word}:`)));
+      const actions = await vscode.commands.executeCommand<vscode.CodeAction[]>("vscode.executeCodeActionProvider", view, diagnostic.range);
+      const action = actions.find((item) => item.title === `${word} を${pos}としてドメイン辞書に加える`);
+      assert.ok(action?.command, JSON.stringify(actions.map((item) => item.title)));
+      await vscode.commands.executeCommand(action.command.command, ...(action.command.arguments ?? []));
+    };
+    const readDictionary = async () => new TextDecoder().decode(await vscode.workspace.fs.readFile(dictionary)).replace(/\r\n/g, "\n");
+    const cursorLine = () => {
+      const editor = vscode.window.activeTextEditor!;
+      return [editor.document.lineAt(editor.selection.active).text, editor.selection.active.character];
+    };
+
+    // 辞書が無ければ作る
+    await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(view));
+    await addWord("mgr", "名詞");
+    const first = 'version = 1\nlayer = "domain"\n\n[[terms]]\nword = "mgr"\npos = "noun"\ndescription = ""\n';
+    assert.strictEqual(await readDictionary(), first);
+    // カーソルは、説明を書く引用符の間にある
+    assert.deepStrictEqual(cursorLine(), ['description = ""', 'description = "'.length]);
+    await waitFor(view, (found) => found.length === 0);
+
+    // 保存していない変更と、利用者が書いたコメント・並びを残して、末尾に加える
+    const comment = "# 出荷の用語\n[numbers]\nissue = []";
+    await edit((change) => change.insert(dictionary, new vscode.Position(first.split("\n").length, 0), comment));
+    await edit((change) => change.insert(view, new vscode.Position(0, 0), "const shukka = 1;\n"));
+    await addWord("shukka", "動詞");
+    assert.strictEqual(await readDictionary(), `${first}${comment}\n\n[[terms]]\nword = "shukka"\npos = "verb"\ndescription = ""\n`);
+    assert.deepStrictEqual(cursorLine(), ['description = ""', 'description = "'.length]);
+    await waitFor(view, (found) => found.every((item) => code(item) !== "unknown-word"));
+
+    await edit((change) => change.delete(view, new vscode.Range(0, 0, 1, 0)));
+    await vscode.workspace.fs.delete(dictionary);
+    await waitFor(view, (found) => found.length === 1);
+  });
+
   test("無効にすると報告を消し、有効に戻すと検査し直す", async () => {
     await addOrderMgr();
     await waitFor(source(), (found) => found.length > 0);
