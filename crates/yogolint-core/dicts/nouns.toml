@@ -1470,6 +1470,11 @@ pos = "determiner"
 word = "the"
 pos = "determiner"
 
+# 検査ツールや言語サーバーの報告1件(LSP の `Diagnostic`)。english 層には形容詞しか無い
+[[terms]]
+word = "diagnostic"
+pos = ["noun", "adjective"]
+
 [[terms]]
 word = "this"
 pos = "determiner"

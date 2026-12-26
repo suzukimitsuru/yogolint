@@ -171,3 +171,8 @@ description = "埋め込みの。バイナリに埋め込んだ標準辞書"
 word = "sarif"
 pos = "noun"
 description = "SARIF。静的解析の結果の交換形式(Static Analysis Results Interchange Format)。check の出力形式の1つ"
+
+[[terms]]
+word = "check"
+pos = ["verb", "noun"]
+description = "検査。名前を辞書と照らし、報告の一覧を返すこと(`yogolint check`)。不正なら失敗する validate とは違う"
