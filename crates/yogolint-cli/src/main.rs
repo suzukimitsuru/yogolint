@@ -21,7 +21,7 @@ use yogolint_core::{Layer, Rule};
 use crate::baseline::Baseline;
 use crate::diff::ChangedLines;
 use crate::output::Summary;
-use crate::workspace::{Workspace, general_dictionaries_dir, reported};
+use crate::workspace::{Workspace, reference_dictionaries_dir, reported};
 
 #[derive(Parser)]
 #[command(name = "yogolint", version, about = "定義名の語彙を用語辞書で検査する")]
@@ -174,7 +174,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         }
         Command::Dicts {
             command: DictsCommand::Export { layer },
-        } => export_dicts(&general_dictionaries_dir(cli.config.as_deref())?, &layer),
+        } => export_dicts(&reference_dictionaries_dir(cli.config.as_deref())?, &layer),
     }
 }
 

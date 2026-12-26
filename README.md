@@ -31,15 +31,36 @@ src/order.ts:3:15  warning  printShukkaDate  shukka: 未知語  [unknown-word]
 `shukka` のような業務の用語は、ドメイン辞書に登録すれば報告されなくなる:
 
 ```toml
-# dicts/domain.toml(yogolint.toml に dictionaries = ["dicts/domain.toml"] と書く)
+# .yogolint/dicts/domain.toml
 version = 1
 layer = "domain"
 
 [[terms]]
 word = "shukka"
 pos = "noun"
-ja = "出荷"
+description = "出荷"
 ```
+
+## ファイルの置き場所
+
+yogolint が使うファイルは、名前と置き場所が決まっている(0.8.0 から。前の版からの移し方は [CHANGELOG.md](CHANGELOG.md))。どれも、要るときだけ作ればよい。無ければ既定の設定と標準辞書だけで検査する。
+
+```text
+yogolint.toml              設定
+.yogolint/
+  baseline.json            ベースライン(今ある報告の記録)
+  dicts/
+    domain.toml            ドメイン辞書(業務の用語。yogolint が読む辞書ファイルはこれだけ)
+    general/               標準辞書の書き出し先(参照用。yogolint は読まない)
+```
+
+- `yogolint.toml` と `.yogolint/` は、リポジトリの根に置く。下位のディレクトリで実行しても、親をたどって、どちらかが最初に見つかったディレクトリを根とする
+- `yogolint.toml`・`baseline.json`・`domain.toml` は、リポジトリにコミットして共有する。`.` で始まる `.yogolint/` は、macOS の Finder や `ls` では既定で見えないので、コミットを忘れないようにする
+- `general/` はいつでも作り直せるので、コミットしなくてよい。`.gitignore` に次の行を書く:
+
+  ```text
+  .yogolint/dicts/general/
+  ```
 
 ## 使い方
 
@@ -52,9 +73,9 @@ cargo install --path crates/yogolint-cli   # このリポジトリから
 
 ```sh
 yogolint check [paths]            # 検査する(--format text|json|sarif、--max-warnings N、--diff origin/main)
-yogolint baseline                 # 今ある報告を .yogolint-baseline.json に記録し、以後の check で除く(下の「既存のコードに導入する」)
+yogolint baseline                 # 今ある報告を .yogolint/baseline.json に記録し、以後の check で除く(下の「既存のコードに導入する」)
 yogolint words [paths]            # 未知語を出現回数の多い順に一覧する(--format toml でドメイン辞書の下書き)
-yogolint dicts export             # 埋め込みの標準辞書を dicts/ に書き出す(--out、--layer、--force。下の「標準辞書を変える」)
+yogolint dicts export             # 標準辞書を参照用に .yogolint/dicts/general/ に書き出す(--layer。下の「標準辞書を見る・変える」)
 yogolint lsp                      # 言語サーバーとして動く(エディタが起動する)
 ```
 
@@ -73,7 +94,7 @@ src/order/model.rs:9:3   warning  shukka_date shukka: 未知語                 
 
 ```console
 $ yogolint baseline
-.yogolint-baseline.json に 3 件の報告を記録した
+.yogolint/baseline.json に 3 件の報告を記録した
 $ yogolint check
 1 ファイル: エラー 0 件、警告 0 件、情報 0 件(ベースラインに記録した 3 件を除く)
 ```
@@ -86,11 +107,11 @@ src/order.ts:4:12  warning  StockMgr  mgr: 禁止語 manager の異表記。「�
 1 ファイル: エラー 0 件、警告 1 件、情報 0 件(ベースラインに記録した 3 件を除く)
 ```
 
-- `.yogolint-baseline.json` はリポジトリにコミットし、手元と CI で同じものを使う。手で編集しない
+- `.yogolint/baseline.json` はリポジトリにコミットし、手元と CI で同じものを使う。手で編集しない
 - 記録は「ファイル・識別子・規則・語」の組と件数なので、行がずれても外れない。ファイルや識別子の名前を変えると、新しい報告として出る
 - 記録した名前を直したら、`yogolint baseline` で記録し直してコミットする。直した分が残っていれば、`check` が知らせる
 - 記録し直すと、その時点の報告を全て記録する。新しい違反まで記録しないよう、先に直しておく
-- 使うのをやめるなら、`.yogolint-baseline.json` を消す
+- 使うのをやめるなら、`.yogolint/baseline.json` を消す
 
 ### GitHub のコードスキャンに載せる
 
@@ -114,14 +135,14 @@ steps:
 
 ### エディタで使う(言語サーバー)
 
-`yogolint lsp` は、標準入出力で LSP を話す言語サーバーとして動く。開いている文書を保存前の内容で検査し、エディタの「問題」と波線に出す。設定はワークスペースのフォルダの `yogolint.toml` を使い、設定・辞書・ベースラインを変えれば検査し直す。ベースラインに記録した報告は、情報として出す。
+`yogolint lsp` は、標準入出力で LSP を話す言語サーバーとして動く。開いている文書を保存前の内容で検査し、エディタの「問題」と波線に出す。設定はワークスペースのフォルダ(無ければその親)の `yogolint.toml` を使い、設定・辞書・ベースラインを変えれば検査し直す。ベースラインに記録した報告は、情報として出す。
 
 VSCode では、拡張 [editors/vscode](editors/vscode) が言語サーバーを起動する。拡張は 0.4.0 から Visual Studio Marketplace(publisher `suzukimitsuru`)に公開する。VS Code が OS・CPU に合う版(実行ファイルを同梱)を選ぶ。GitHub Releases の VSIX(`yogolint-<版>-<プラットフォーム>.vsix`)から入れることもできる(拡張機能ビューの「…」→「VSIX からのインストール」)。
 
 Neovim(0.11 以上)の例:
 
 ```lua
-vim.lsp.config("yogolint", { cmd = { "yogolint", "lsp" }, filetypes = { "rust", "typescript", "typescriptreact", "python", "java" }, root_markers = { "yogolint.toml", ".git" } })
+vim.lsp.config("yogolint", { cmd = { "yogolint", "lsp" }, filetypes = { "rust", "typescript", "typescriptreact", "python", "java" }, root_markers = { "yogolint.toml", ".yogolint", ".git" } })
 vim.lsp.enable("yogolint")
 ```
 
@@ -153,12 +174,10 @@ include = ["src/**"]
 exclude = ["**/generated/**"]
 kinds = ["function", "type", "value", "constant"]
 builtin-dictionaries = ["verbs", "nouns", "abbrev", "deny", "english", "tech"]   # 埋め込み辞書のうち使う層
-dictionaries = ["dicts/domain.toml"]                          # 同じ層の埋め込み辞書を置き換える
 allow-compound-words = false
 min-word-length = 2
 allow-single-letter = ["i", "j", "k", "n", "x", "y"]
 ignore-words = []
-ignore-paths = []
 
 # 規則ごとの設定。重大度(error / warning / info / none)だけなら1行で書く。none で報告しない。
 # denied-word・denied-pattern・avoided-word は、指定すると辞書の項目ごとの重大度を上書きする
@@ -197,16 +216,18 @@ crates/yogolint-core   抽出・分割・正規化・照合(入出力なし)
   queries/java/        Java の定義の names.scm(tree-sitter-java 同梱の tags.scm は使わない)
 crates/yogolint-cli    yogolint コマンド(言語サーバーを含む)
 editors/vscode         VSCode 拡張(yogolint lsp を起動する)
-dicts/domain.toml      このリポジトリ自身のドメイン辞書(yogo を例外として登録)
+.yogolint/dicts/domain.toml  このリポジトリ自身のドメイン辞書(yogo を例外として登録)
 ```
 
 ## ドメイン辞書の作り方
 
 ```bash
-yogolint words --format toml > dicts/domain.toml
+yogolint words --format toml > domain-draft.toml
 ```
 
-下書きから略語・誤字の行を消し(展開すべき略語は abbrev 層の avoid へ)、品詞(pos)と訳語(ja)を確かめてから、`yogolint.toml` の `dictionaries` に加える。
+下書きから略語・誤字の項目を消し、品詞(`pos`)を確かめ、説明(`description`)に訳語などを書いてから、`.yogolint/dicts/domain.toml` に写す。初めてなら、下書きをそのまま移してよい。展開すべき略語は、正しい語の項目の `avoid` に書く(`word = "shipment"` に `avoid = ["shpmt"]`)。
+
+使っている `domain.toml` へ直に書き出してはいけない。シェルが先に中身を空にし、登録済みの語を失う。また、下書きに並ぶのは未知語だけで、登録済みの語は入らない。
 
 テストの名前に課題番号を入れる(`testLang100`)なら、課題の接頭辞をドメイン辞書の `[numbers]` の表に書く。接頭辞の後ろの数字を連番として報告しなくなる:
 
@@ -215,38 +236,58 @@ yogolint words --format toml > dicts/domain.toml
 issue = ["lang", "jira"]
 ```
 
-## 標準辞書を変える(`yogolint dicts export`)
+## 標準辞書を見る・変える(`yogolint dicts export`)
 
-標準辞書は実行ファイルに埋め込んであり、そのままでは中身を見ることも変えることもできない。`yogolint dicts export` は、標準辞書を TOML ファイルに書き出し、**中身を確かめたり、層ごと自分の辞書に差し替えたりする**ためのコマンドである。書き出しただけでは検査に使われない。
+標準辞書は実行ファイルに埋め込んであり、検査にはいつもこれを使う。`yogolint dicts export` は、**標準辞書の中身を確かめる**ために、参照用の読み取り専用のファイルを書き出すコマンドである。
 
-次の用途なら、書き出さなくてよい:
-
-- 業務の用語を許す → ドメイン辞書に登録する
-- 禁止語や避ける同義語を足す → ドメイン辞書に `[[deny]]` の項目や、`[[terms]]` の `avoid` を書く
-- 特定の語だけ、禁止語や避ける同義語として報告しない → `yogolint.toml` の `ignore-words` に書く(禁止語は、ドメイン辞書に登録しても報告される)
-- ある層を全く使わない → `yogolint.toml` の `builtin-dictionaries` から外す
-
-標準辞書にある禁止語の理由・候補・重大度を書き換えるなど、層の今の中身を変えるときに書き出す(同じ禁止語をドメイン辞書に書いても、標準辞書の項目が使われる)。禁止語の層(deny)を変える手順:
-
-1. 変える層だけを書き出す
-
-   ```console
-   $ yogolint dicts export --layer deny
-   dicts/deny.toml
-   ```
-
-2. `dicts/deny.toml` を編集する
-3. `yogolint.toml` に `dictionaries = ["dicts/deny.toml"]` と書く。既にドメイン辞書があれば並べて書く。以後は、埋め込みの deny 層の代わりにこのファイルを使う
-4. `dicts/deny.toml` と `yogolint.toml` をコミットする
-
-差し替えた層には、yogolint の版を上げても標準辞書の更新が届かない。そのため、変えない層は `dictionaries` に書かない。版を上げたら、新しい標準辞書を別のフォルダに書き出して差分を見て、要る変更を写す:
-
-```sh
-yogolint dicts export --layer deny --out new-dicts
-diff dicts/deny.toml new-dicts/deny.toml
+```console
+$ yogolint dicts export --layer deny
+.yogolint/dicts/general/deny.toml
 ```
 
-同名のファイルがあれば、上書きせずに終了コード 1 で終わる。`--force` を付けると上書きし、編集した内容は失われる。
+- `--layer` を省くと、6つの層(verbs・nouns・abbrev・deny・english・tech)を全て書き出す
+- 書き出したファイルを、yogolint は読み込まない。編集しても検査は変わらない
+- 同じ名前のファイルは上書きする。yogolint の版を上げたら、もう一度書き出せば新しくなる
+
+標準辞書の判定を変えるには、次のようにする:
+
+- 業務の用語を許す → ドメイン辞書に `[[terms]]` の項目を書く
+- 禁止語や避ける同義語を足す → ドメイン辞書に `[[deny]]` の項目や、`[[terms]]` の `avoid` を書く
+- 標準の禁止語の理由・候補・重大度を変える → ドメイン辞書に、同じ語の `[[deny]]` の項目を書く
+- 特定の語だけ、禁止語や避ける同義語として報告しない → `yogolint.toml` の `ignore-words` に書く(禁止語は、ドメイン辞書の `[[terms]]` に登録しても報告される)
+- ある層を全く使わない → `yogolint.toml` の `builtin-dictionaries` から外す
+
+例えば、標準の禁止語 manager をエラーにするには、書き出した `deny.toml` の項目をドメイン辞書に写し、変えたい所を直す。同じ語なら、標準辞書の項目は `avoid`(異表記)や `position` も含めて使われなくなるので、項目を丸ごと写す:
+
+```toml
+# .yogolint/dicts/domain.toml
+[[deny]]
+word = "manager"
+reason = "責務を表す名前にする(チームの命名の方針)"
+suggest = "Repository, Pool, Registry"
+avoid = ["mgr", "management"]
+position = "last"
+kinds = ["type"]
+severity = "error"
+```
+
+## 版と互換
+
+版の付け方は [Semantic Versioning](https://semver.org/lang/ja/) に従う。1.0.0 からは、次の物をメジャー版まで変えない(項目を足すのはマイナー版):
+
+- 設定・辞書・ベースラインの書き方と置き場所、規則名
+- コマンドと引数、終了コード、JSON・SARIF の出力の項目
+- VSCode 拡張の設定名とコマンドの ID
+
+次の物は、マイナー版で変わる:
+
+- 標準辞書の語と、抽出・判定の改善。**版を上げると報告が増えることがある。** CI で件数を固定したいなら、yogolint の版を固定するか、ベースラインを使う
+- text 形式の報告の形と、文の言い回し。機械で読むなら JSON を使う
+- 最低対応の Rust の版
+
+`yogolint-core` クレートの API は、版によらず予告なく変わる。CLI のための内部用のクレートである。
+
+設定や辞書に知らない項目があれば、書き間違いとみなして止まる(終了コード 2)。新しい版で足した項目を使うと、それより古い版では読めない。CLI と VSCode 拡張は、同じ版にそろえる。
 
 ## ライセンス
 

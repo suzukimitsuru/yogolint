@@ -99,13 +99,13 @@ cspellと同じく「区切り文字 → 大小文字の境界 → 数字」の�
 
 | 層 | ファイル例 | 内容 |
 | --- | --- | --- |
-| domain | dicts/domain.toml | ユビキタス言語。仕様書の日本語用語(ja)との対応も持つ |
-| verbs | dicts/general-verbs.toml | 汎用動詞(付録A) |
-| nouns | dicts/general-nouns.toml | 汎用・技術名詞(id, url, json, list など) |
-| abbrev | dicts/abbrev.toml | 許す略語と、展開すべき略語(cnt → count) |
-| deny | dicts/deny.toml | 禁止語と禁止パターン(付録B) |
-| english | dicts/english.toml | 一般の英単語(約 7.9 万語、変化形を含む)。ESDB から生成する(下記) |
-| tech | dicts/tech.toml | 一般の英語辞書に無いが、分野を問わずコードで使う技術用語(stdin・mutex・symlink・usize など) |
+| domain | .yogolint/dicts/domain.toml | ユビキタス言語。利用者が書く唯一の辞書ファイル |
+| verbs | verbs.toml | 汎用動詞(付録A) |
+| nouns | nouns.toml | 汎用・技術名詞(id, url, json, list など) |
+| abbrev | abbrev.toml | 許す略語と、展開すべき略語(cnt → count) |
+| deny | deny.toml | 禁止語と禁止パターン(付録B) |
+| english | english.toml | 一般の英単語(約 7.9 万語、変化形を含む)。ESDB から生成する(下記) |
+| tech | tech.toml | 一般の英語辞書に無いが、分野を問わずコードで使う技術用語(stdin・mutex・symlink・usize など) |
 
 english・tech 層は大量の語を持つ一般の層で、他の層に無い語だけを許す。他の層に同じ語があれば、その層の品詞を使う(english の品詞を足さない)。
 
@@ -134,14 +134,14 @@ adjective = ["async", "mut"]
 TOMLの形式:
 
 ```toml
-# dicts/general-verbs.toml
+# crates/yogolint-core/dicts/verbs.toml
 version = 1
 layer = "verbs"
 
 [[terms]]
 word = "get"
 pos = "verb"
-definition = "手元にある値を返す。副作用なし"
+description = "手元にある値を返す。副作用なし"
 pair = ["set"]
 avoid = ["retrieve", "obtain"]
 severity = "warning"    # avoid の語を使ったときの重大度
@@ -149,13 +149,11 @@ severity = "warning"    # avoid の語を使ったときの重大度
 [[terms]]
 word = "order"
 pos = "noun"
-ja = "注文"
-definition = "顧客が確定した購入の申し込み"
+description = "注文。顧客が確定した購入の申し込み"
 forms = ["orders"]
 
 [[deny]]
 word = "manager"
-pos = "noun"
 reason = "責務が不明で、無関係な処理が集まる"
 suggest = "責務を表す名詞(Repository, Pool など)"
 avoid = ["mgr"]
@@ -165,7 +163,6 @@ severity = "warning"
 
 [[deny]]
 word = "flag"
-pos = "noun"
 reason = "何が真なのか語らない"
 suggest = "isXxx, hasXxx"
 context-word = true     # 文脈で意味が変わる禁止語。設定の context-words に書いたときだけ禁止する
@@ -203,7 +200,7 @@ orders
 
 - 生成は `yogolint build-dict` で行う。
 - 対語(pair)と品詞(pos)は.txtには出ず、yogolintだけが使う。
-- 同じ語が複数の層にあれば、denyが優先、次にdomainが優先する。
+- 同じ語が複数の層にあれば、denyが優先、次にdomainが優先する。同じ禁止語が domain 層と deny 層にあれば、domain 層の項目を使う。
 
 ## 照合規則と重大度
 
@@ -277,7 +274,7 @@ orders
 抑止の方法:
 
 - 行単位: `// yogolint-disable-next-line manager`(コメント記法は言語に合わせる)。
-- 設定の `ignore-words`・`ignore-paths`。
+- 設定の `ignore-words`・`exclude`。
 - 既存コード: `yogolint baseline` で現状の違反を記録し、以後は新しい違反だけを報告する。CIでは `--diff origin/main` で変更した定義だけを検査する(下記「baseline と --diff」)。
 
 ## 設定・CLI・出力
@@ -291,12 +288,10 @@ include = ["src/**"]
 exclude = ["**/generated/**"]
 kinds = ["function", "type", "value", "constant"]
 builtin-dictionaries = ["verbs", "nouns", "abbrev", "deny", "english", "tech"]   # 埋め込み辞書のうち使う層
-dictionaries = ["dicts/domain.toml"]
 allow-compound-words = false
 min-word-length = 2
 allow-single-letter = ["i", "j", "k", "n", "x", "y"]
 ignore-words = []
-baseline = ".yogolint-baseline.json"
 
 # 規則ごとの設定。重大度(error / warning / info / none)だけなら1行で書く。none で報告しない
 [rules]
@@ -328,11 +323,11 @@ allow = ["noun", "preposition"]
 | コマンド | 働き |
 | --- | --- |
 | yogolint check \[paths\] | 検査する。`--format text/json/sarif`、`--max-warnings N`、`--diff <ref>` |
-| yogolint words \[paths\] | 未知語を出現回数の多い順に一覧する。ドメイン辞書づくりの起点。`--format toml` でドメイン辞書の下書きを出す(品詞は名詞と仮置き、訳語は空) |
+| yogolint words \[paths\] | 未知語を出現回数の多い順に一覧する。ドメイン辞書づくりの起点。`--format toml` でドメイン辞書の下書きを出す(品詞は名詞と仮置き、説明は空) |
 | yogolint build-dict | TOML辞書からcspell用 .txt を生成する |
 | yogolint baseline | 現状の違反をベースラインに記録する |
 | yogolint lsp | 言語サーバーとして標準入出力で動く。エディタが起動する |
-| yogolint dicts export | 埋め込みの標準辞書をTOMLファイルに書き出す。--out、--layer、--force |
+| yogolint dicts export | 埋め込みの標準辞書を、参照用に .yogolint/dicts/general/ へ書き出す。--layer |
 
 text出力の例:
 
@@ -417,7 +412,7 @@ yogolint/
 
 - 綴りはヘボン式から長音記号を省いた形(yōgo → yogo)とする。かな入力式の yougolint は、英語圏で「you go」と読まれるので採らない。
 - READMEの冒頭に「用語(yōgo)+ lint。名前そのものが、本ツールが検出する悪い命名の例である」と記す。
-- 自リポジトリの `dicts/domain.toml` に `yogo` を登録し、`definition` に例外にした理由を残す。
+- 自リポジトリの `.yogolint/dicts/domain.toml` に `yogo` を登録し、`description` に例外にした理由を残す。
 
 | 公開先 | yogolint の状況(2026年11月20日) |
 | --- | --- |
@@ -543,9 +538,8 @@ create と new、init と initialize はどちらを正にするか組織ごと�
 標準辞書の埋め込みと書き出し:
 
 - 標準辞書(verbs・nouns・abbrev・deny・english・tech の6層)は `include_str!` でバイナリに埋め込む。辞書ファイルを置かなくても動く。
-- `yogolint dicts export [--out dicts/] [--layer verbs,deny] [--force]` で、埋め込み辞書をTOMLファイルに書き出す。既定の出力先は `dicts/`。同名のファイルがあれば、`--force` が無い限り上書きしない。
-- 書き出したファイルの先頭に、yogolint の版と「標準辞書から書き出した」旨のコメントを入れる。版を上げたときの差分の確認に使う。
-- 同じ層のファイルを `dictionaries` に指定すると、その層の埋め込み辞書は使わない(結合せず置き換える)。書き出して編集し、指定する、という手順で標準辞書を作り変えられる。
+- `yogolint dicts export [--layer verbs,deny]` で、埋め込み辞書を、参照用の読み取り専用のTOMLファイルとして `.yogolint/dicts/general/` に書き出す。yogolint は読み込まない(0.8.0 で改めた。0.7.0 までは `dicts/` に書き出し、`dictionaries` に指定すれば層ごと差し替えられた)。
+- 書き出したファイルの先頭に、yogolint の版と、参照用である旨のコメントを入れる。
 - 埋め込み辞書を使わない層は、`builtin-dictionaries` から外す。
 
 ## 実装で設計書から変えた点
@@ -915,7 +909,7 @@ create と new、init と initialize はどちらを正にするか組織ごと�
 
 2026年12月2日に作った(0.3.0)。
 
-- `yogolint baseline` は、設定の対象を全て検査し、重大度 none 以外の報告をベースラインのファイルに書く。ファイルは設定の `baseline`(設定ファイルのあるディレクトリからの相対パス)、無ければ `.yogolint-baseline.json`。リポジトリにコミットして共有する
+- `yogolint baseline` は、設定の対象を全て検査し、重大度 none 以外の報告をベースラインのファイルに書く。ファイルは `.yogolint/baseline.json`(0.7.0 までは `.yogolint-baseline.json`)。リポジトリにコミットして共有する
 - 記録は行番号ではなく「ファイル・識別子・規則・語」の組と、その件数。編集で行がずれても外れない。関数ごとの同名の変数のように同じ組が何度も出るので件数を持ち、記録より多く出た分は報告する
 - `yogolint check` は、ベースラインのファイルがあれば、記録した報告を除く。終了コードも、除いた後の報告で決める。除いた件数は要約の `baselined` に、記録にあるがもう報告されない件数は `stale_baseline` に出す(検査したファイルの分だけ数える)。もう報告されない件数があれば、`yogolint baseline` で記録し直すよう知らせる
 - `--diff <ref>` は、参照と HEAD の分岐点(`git merge-base`)から変えた行にある定義だけを報告する。コミットしていない変更と、git が追跡していない新しいファイルも含む。型名を集める1回目は全てのファイルで行う(値の名前が型名で終わるかの判定のため)
@@ -949,10 +943,10 @@ create と new、init と initialize はどちらを正にするか組織ごと�
 
 - `yogolint lsp` は、標準入出力で LSP を話す。部品は `lsp-server` と `lsp-types`
 - 文書の内容はエディタから全体を受け取り(`textDocumentSync` の change は Full)、保存前の内容を検査する。開いたときはすぐ、変えたときは 300ms まとめてから検査する。閉じたら報告を消す
-- 設定・辞書・ベースラインは、ワークスペースのフォルダごとに、フォルダの `yogolint.toml` を読む(無ければ既定値)。`--config` を指定すれば、それだけを使う。文書は、それを含む最も深いフォルダの設定で検査する。どのフォルダにも入らない文書は検査しない
-- 対象のファイルは CLI と同じに決める(言語・`include`・`exclude`・`ignore-paths`)。対象外の文書には空の報告を送る
+- 設定・辞書・ベースラインは、ワークスペースのフォルダごとに、フォルダから親をたどって見つけた `yogolint.toml` と `.yogolint/` を読む(無ければ既定値)。`--config` を指定すれば、それだけを使う。文書は、それを含む最も深いフォルダの設定で検査する。どのフォルダにも入らない文書は検査しない
+- 対象のファイルは CLI と同じに決める(言語・`include`・`exclude`)。対象外の文書には空の報告を送る
 - 型名は、設定を読んだときにフォルダの対象ファイルの全てから集める(CLI の1回目と同じ)。開いた文書の型名も、検査のたびに加える。消した型名は、読み直すまで残る
-- 設定・辞書(`**/*.toml`)とベースラインのファイルの変更は、クライアントに `client/registerCapability` で監視を頼む(クライアントが動的な登録に対応するときだけ)。`workspace/didChangeWatchedFiles` を受けたら、全てのフォルダを読み直し、開いている全文書を検査し直す
+- 設定・ドメイン辞書・ベースラインのファイルの変更は、クライアントに `client/registerCapability` で監視を頼む(クライアントが動的な登録に対応するときだけ)。`workspace/didChangeWatchedFiles` を受けたら、全てのフォルダを読み直し、開いている全文書を検査し直す
 - 設定が読めなければ `window/showMessage` で知らせ、そのフォルダの文書は報告しない。直して保存すれば読み直す
 - ベースラインに記録した報告は、重大度によらず Information とし、文に「(ベースラインに記録済み)」を添える
 - 位置は UTF-16 の単位(LSP の既定)。中核のバイト位置から、行の頭からの UTF-16 の単位の数に直す
@@ -1584,6 +1578,24 @@ VSIX には実行ファイルを同梱しているので、拡張だけを入れ
 
 - 計測に使った 18 のリポジトリを 0.7.0 と新しい版で検査し、増えた報告と減った報告を全て説明できるようにする
 - VSCode 拡張のテストは、CI で ubuntu だけで動かしている。拡張を主な入口にするので、macOS と Windows でも動かす
+
+#### 0.8.0 の比較の結果
+
+2026年12月26日、18 のリポジトリ(版とコミットは、計測の各節の表と同じ)を、0.7.0(タグ `v0.7.0`)・A1〜A7 の前の main ブランチ・A1〜A7 を実装した版で検査し、報告を1件ずつ(ファイル・位置・識別子・規則・語・重大度・文・置換候補)比べた。black・pydantic は、前の計測と同じフォルダを `exclude` で外した。
+
+| 比べた物 | 結果 |
+| --- | --- |
+| 標準辞書だけ。main ブランチ → 新しい版 | 105,502 件のまま。**差は 0 件** |
+| 標準辞書だけ。0.7.0 → 新しい版 | 105,817 件 → 105,502 件。325 件減って 10 件増えた |
+| 同じドメイン辞書(`yogolint words` の下書き)を前と新しい書き方で付ける。main ブランチ → 新しい版 | 差は 0 件 |
+| main ブランチの版で記録したベースラインを `.yogolint/baseline.json` に移す | 記録した報告は全て除かれ、残り 0 件。記録し直しても同じ内容のファイルになる |
+| ドメイン辞書に `[[deny]]` の `manager`(error)と `util`(info)を書く。main ブランチ → 新しい版 | 207 件が替わった。203 件は、理由と重大度がドメイン辞書の物になった(A7 の狙いどおり)。4 件は `misc` で、禁止語から未知語になった |
+
+- 件数が前の計測(103,864 件 → 103,560 件)より多いのは、pydantic の Rust のファイル(pydantic-core)も数えたため。pydantic を Python だけにすると、同じ 103,864 件 → 103,560 件になる
+- 0.7.0 との差は、全て未公開だった辞書の変更(製品名・規格名の語と、`[numbers]` の表)による。A1〜A7 による差は無い
+- 減った 325 件: 連番 134 件(版 `JAVA_9`・`ResponseV2` など 72 件、規格名・型名 `ipv4`・`ES256`・`int64` など 62 件)、版の短い語 `v` 126 件、数字と切り離されていた語の未知語・短い語・禁止語 63 件(ipv・pv・mp・woff・int など)、下の増えた報告と入れ替わった 2 件
+- 増えた 10 件: 連番のエラーに隠れていた未知語 8 件(`PydanticDeprecatedSince20` などの pydantic 7 件、gson の inet 1 件)と、入れ替わった 2 件(typeorm の `uint8ArrayToHex` は語が uint から uint8 に、commons-lang の `ISO8859_1_UNESCAPE` は同じ語の報告の内容が替わった)
+- `misc` は標準の `util` の異表記。同じ禁止語をドメイン辞書に書くと、標準の項目は `avoid` も含めて使わないので、項目を丸ごと写す(README.md の「標準辞書を見る・変える」に書いた)
 
 ### B9. 後から加えたフォルダ
 

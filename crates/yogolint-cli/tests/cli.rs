@@ -184,7 +184,7 @@ fn words_writes_domain_dictionary_draft() {
 #[test]
 fn dicts_export_writes_read_only_references() {
     let directory = project(&[("src/lib.rs", "struct OrderMgr;\n"), ("yogolint.toml", "")]);
-    let general = directory.path().join(".yogolint/dicts/general");
+    let references = directory.path().join(".yogolint/dicts/general");
     let export = |current: &Path, args: &[&str]| {
         let output = yogolint(current, &[&["dicts", "export"], args].concat());
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
@@ -196,20 +196,20 @@ fn dicts_export_writes_read_only_references() {
         written,
         "../.yogolint/dicts/general/verbs.toml\n../.yogolint/dicts/general/deny.toml\n"
     );
-    let deny = general.join("deny.toml");
+    let deny = references.join("deny.toml");
     let exported = fs::read_to_string(&deny).unwrap();
     assert!(exported.starts_with("# yogolint ") && exported.contains("参照用"));
     assert!(fs::metadata(&deny).unwrap().permissions().readonly());
-    assert!(!general.join("abbrev.toml").exists());
+    assert!(!references.join("abbrev.toml").exists());
 
     // 読み取り専用のファイルも置き換える
     export(directory.path(), &[]);
     assert_eq!(fs::read_to_string(&deny).unwrap(), exported);
-    assert_eq!(fs::read_dir(&general).unwrap().count(), 6);
+    assert_eq!(fs::read_dir(&references).unwrap().count(), 6);
 
     // 書き出したファイルは、壊れていても検査に影響しない
-    fs::remove_file(general.join("tech.toml")).unwrap();
-    fs::write(general.join("tech.toml"), "broken").unwrap();
+    fs::remove_file(references.join("tech.toml")).unwrap();
+    fs::write(references.join("tech.toml"), "broken").unwrap();
     let text = stdout(&yogolint(directory.path(), &["check"]));
     assert!(text.contains("[denied-word]"), "{text}");
 }

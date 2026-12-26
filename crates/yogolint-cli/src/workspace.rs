@@ -26,7 +26,7 @@ const DIRECTORY: &str = ".yogolint";
 pub const BASELINE_FILE: &str = ".yogolint/baseline.json";
 pub const DOMAIN_DICTIONARY_FILE: &str = ".yogolint/dicts/domain.toml";
 /// 標準辞書の書き出し先
-const GENERAL_DICTIONARIES: &str = ".yogolint/dicts/general";
+const REFERENCE_DICTIONARIES: &str = ".yogolint/dicts/general";
 /// 0.7.0 までのベースラインの名前
 pub const OLD_BASELINE_FILE: &str = ".yogolint-baseline.json";
 
@@ -173,12 +173,12 @@ fn current_root() -> Result<PathBuf> {
 }
 
 /// 標準辞書を書き出すディレクトリ
-pub fn general_dictionaries_dir(config_path: Option<&Path>) -> Result<PathBuf> {
+pub fn reference_dictionaries_dir(config_path: Option<&Path>) -> Result<PathBuf> {
     let root = match config_path {
         Some(path) => parent_dir(path),
         None => current_root()?,
     };
-    Ok(in_directory(&root, GENERAL_DICTIONARIES))
+    Ok(in_directory(&root, REFERENCE_DICTIONARIES))
 }
 
 /// `./` を付けずにつなぐ

@@ -140,7 +140,7 @@ Python には宣言が無いので、同じ有効範囲(関数・lambda・クラ
 #### 検査しないファイル
 
 - `.gitignore` に当たるファイル。
-- 設定の `exclude`・`ignore-paths` に当たるファイル。
+- 設定の `exclude` に当たるファイル。
 - `languages` に無い言語のファイル。
 
 これらは利用者が対象外と決めたもの。
@@ -202,7 +202,7 @@ Python には宣言が無いので、同じ有効範囲(関数・lambda・クラ
 | 方法 | 働き |
 | --- | --- |
 | `// yogolint-disable-next-line [語]`(Python は `#`) | 次の行の報告を抑える。語を書けばその語だけ |
-| `yogolint baseline` と設定の `baseline` | 記録した違反を報告しない |
+| `yogolint baseline`(`.yogolint/baseline.json`) | 記録した違反を報告しない |
 | `yogolint check --diff <ref>` | 変更した定義だけを検査する |
 | 設定 `[rules]` で重大度を `none` | その規則を報告しない |
 
