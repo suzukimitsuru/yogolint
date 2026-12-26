@@ -590,6 +590,96 @@ fn lists_unknown_words_by_count() {
 }
 
 #[test]
+fn records_the_baseline_after_confirmation() {
+    let directory = project(&[("src/lib.rs", "struct OrderMgr;\nstruct UserMgr;\n")]);
+    let root = directory.path().canonicalize().unwrap();
+    let source = root.join("src/lib.rs");
+    let path = root.join(".yogolint/baseline.json");
+    let source_uri = uri(&source);
+    let mut client = Client::start(&root);
+    // ベースラインは、保存前の内容でなく、保存してあるファイルから作る
+    client.open(&source_uri, "struct BookMgr;\nstruct OrderMgr;\n");
+    assert_eq!(client.diagnostics(&source_uri).len(), 2);
+    let changes = |client: &mut Client| {
+        let response = client.request("yogolint/baselineChanges", Value::Null);
+        let baselines = response["result"]["baselines"].as_array().unwrap().clone();
+        assert_eq!(baselines.len(), 1);
+        baselines[0].clone()
+    };
+    let counts = |change: &Value| {
+        (
+            change["exists"] == true,
+            change["removed"].clone(),
+            change["added"].clone(),
+        )
+    };
+    let record = |client: &mut Client, change: &Value, prune: bool| {
+        let mut params = change.clone();
+        params["prune"] = json!(prune);
+        client.request("yogolint/recordBaseline", params)
+    };
+
+    // 調べるだけでは書かない。無いベースラインから、直した分だけを除くことはできない
+    let change = changes(&mut client);
+    assert_eq!(counts(&change), (false, json!(0), json!(2)));
+    assert!(record(&mut client, &change, true)["error"].is_object());
+    assert!(!path.exists());
+
+    let id = client.send_request("yogolint/recordBaseline", {
+        let mut params = change.clone();
+        params["prune"] = json!(false);
+        params
+    });
+    // 書いたら、開いている文書を検査し直す。記録した OrderMgr は情報になる
+    let diagnostics = client.diagnostics(&source_uri);
+    let severities: Vec<_> = diagnostics
+        .iter()
+        .map(|item| item["severity"].as_i64().unwrap())
+        .collect();
+    assert_eq!(severities, [2, 3]);
+    let (_, response) = client.collect_until_response(id);
+    assert_eq!(
+        response["result"]["message"],
+        ".yogolint/baseline.json に 2 件の報告を記録した(2 件を加え、0 件を除いた)"
+    );
+    let recorded = fs::read_to_string(&path).unwrap();
+    // CLI で記録しても同じ内容になる
+    let status = Command::new(env!("CARGO_BIN_EXE_yogolint"))
+        .arg("baseline")
+        .current_dir(&root)
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert_eq!(fs::read_to_string(&path).unwrap(), recorded);
+
+    // 1つ直し、1つ足す
+    let old = changes(&mut client);
+    assert_eq!(counts(&old), (true, json!(0), json!(0)));
+    fs::write(&source, "struct OrderMgr;\nstruct StockMgr;\n").unwrap();
+    // 確かめた件数と違っていれば書かない
+    let response = record(&mut client, &old, false);
+    assert!(
+        response["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("報告が変わった")
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), recorded);
+
+    let change = changes(&mut client);
+    assert_eq!(counts(&change), (true, json!(1), json!(1)));
+    let response = record(&mut client, &change, true);
+    assert_eq!(
+        response["result"]["message"],
+        ".yogolint/baseline.json から、もう報告されない 1 件を除いた(残り 1 件)"
+    );
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.contains("OrderMgr") && !text.contains("StockMgr"), "{text}");
+    client.shut_down();
+}
+
+#[test]
 fn checks_each_file_with_the_deepest_folder() {
     let directory = project(&[
         ("src/lib.rs", "struct ShukkaDate;\n"),

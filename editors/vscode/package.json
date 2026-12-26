@@ -45,6 +45,11 @@
         "command": "yogolint.listUnknownWords",
         "title": "未知語を一覧して辞書に加える",
         "category": "yogolint"
+      },
+      {
+        "command": "yogolint.recordBaseline",
+        "title": "ベースラインを記録する",
+        "category": "yogolint"
       }
     ],
     "configuration": {

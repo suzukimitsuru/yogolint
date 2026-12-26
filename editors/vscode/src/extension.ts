@@ -4,6 +4,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
+import { BaselineCounts, confirmBaseline } from "./baseline";
 import { addTerm, isDomainDictionary } from "./dictionary";
 import { pickUnknownWord, UnknownWord } from "./words";
 import { FileChangeType, DidChangeWatchedFilesNotification, LanguageClient, LanguageClientOptions, ServerOptions } from "vscode-languageclient/node";
@@ -36,6 +37,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   );
   context.subscriptions.push(vscode.commands.registerCommand("yogolint.checkWorkspace", checkWorkspace));
   context.subscriptions.push(vscode.commands.registerCommand("yogolint.listUnknownWords", listUnknownWords));
+  context.subscriptions.push(vscode.commands.registerCommand("yogolint.recordBaseline", recordBaseline));
   await start(context);
 }
 
@@ -72,8 +74,22 @@ async function listUnknownWords(): Promise<void> {
   await pickUnknownWord(response.words);
 }
 
+/** 件数を確かめてもらってから、ベースラインを記録する。記録した結果の文を返す */
+async function recordBaseline(): Promise<string | undefined> {
+  const changes = await request<{ baselines: BaselineCounts[] | null }>("yogolint/baselineChanges", "ベースラインと比べている");
+  const confirmed = await confirmBaseline(changes?.baselines ?? []);
+  if (confirmed === undefined) {
+    return undefined;
+  }
+  const response = await request<{ message: string }>("yogolint/recordBaseline", "ベースラインを記録している", confirmed);
+  if (response !== undefined) {
+    void vscode.window.showInformationMessage(`yogolint: ${response.message}`);
+  }
+  return response?.message;
+}
+
 /** 進み具合を出しながら言語サーバーに頼む。頼めなければ、理由を知らせて undefined を返す */
-async function request<Result>(method: string, title: string): Promise<Result | undefined> {
+async function request<Result>(method: string, title: string, params?: object): Promise<Result | undefined> {
   const running = client;
   if (!running?.isRunning()) {
     void vscode.window.showWarningMessage("yogolint が動いていない。設定 yogolint.enable を確かめる");
@@ -81,10 +97,10 @@ async function request<Result>(method: string, title: string): Promise<Result | 
   }
   try {
     return await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `yogolint: ${title}` }, () =>
-      running.sendRequest<Result>(method),
+      params === undefined ? running.sendRequest<Result>(method) : running.sendRequest<Result>(method, params),
     );
   } catch (error) {
-    void vscode.window.showErrorMessage(`yogolint: 言語サーバーが答えない: ${error instanceof Error ? error.message : error}`);
+    void vscode.window.showErrorMessage(`yogolint: ${error instanceof Error ? error.message : error}`);
     return undefined;
   }
 }

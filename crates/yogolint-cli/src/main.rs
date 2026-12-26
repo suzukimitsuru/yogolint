@@ -162,8 +162,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
             }
             let (findings, _) = workspace.check(&[])?;
             let findings = reported(findings);
-            if let Some(mut baseline) = recorded {
-                let (removed, unrecorded) = baseline.prune(&workspace.base_dir, findings);
+            if let Some(recorded) = recorded {
+                let (baseline, removed, unrecorded) = recorded.pruned(&workspace.base_dir, findings);
                 baseline.write(&path)?;
                 eprintln!(
                     "{} から、もう報告されない {removed} 件を除いた(残り {} 件)",

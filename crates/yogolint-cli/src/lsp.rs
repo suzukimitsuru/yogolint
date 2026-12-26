@@ -7,6 +7,8 @@
 //! - 開いていないファイルは、頼まれたときだけ検査する(要求 `yogolint/checkWorkspace`)。大きなリポジトリでは重いため。
 //!   一度頼まれたら、設定・辞書・ベースラインが変わるたびに全てのファイルを検査し直す(古い報告を残さないため)
 //! - 未知語の一覧は、全てのファイルから数えて返す(要求 `yogolint/unknownWords`)。「問題」パネルの報告は変えない
+//! - ベースラインは、加える件数と除く件数を先に返し(要求 `yogolint/baselineChanges`)、その件数を添えて頼まれたら書く
+//!   (要求 `yogolint/recordBaseline`)。CI と同じ結果になるよう、保存してあるファイルから作る
 //! - ワークスペースにフォルダを加えたり外したりしたら(`workspace/didChangeWorkspaceFolders`)、その分を読み、
 //!   開いている全文書を検査し直す
 //! - 未知語の報告には、ドメイン辞書に加えるクイックフィックスを出す(`textDocument/codeAction`)。項目の文と
@@ -27,6 +29,7 @@ use lsp_types::{
     DidOpenTextDocumentParams, InitializeParams, MessageType, NumberOrString, Position, PublishDiagnosticsParams,
     Range, ShowMessageParams, Uri, WorkspaceFolder,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use yogolint_core::extract::Extraction;
 use yogolint_core::{Finding, Language, Linter, Rule, Severity};
@@ -231,6 +234,37 @@ struct UnknownWord {
     range: Range,
 }
 
+/// ベースラインを記録し直したときの、件数の変化。利用者に示し、確かめた値を `yogolint/recordBaseline` で受け取る
+#[derive(PartialEq, Serialize, Deserialize)]
+struct BaselineCounts {
+    /// ベースラインのパス
+    baseline: String,
+    /// ファイルがあるか
+    exists: bool,
+    /// もう報告されない記録の件数
+    removed: usize,
+    /// 記録に無い報告の件数
+    added: usize,
+}
+
+struct BaselineChange {
+    counts: BaselineCounts,
+    path: PathBuf,
+    /// 今の報告を全て記録したベースライン
+    all: Baseline,
+    /// 直した分だけを除いたベースライン。ファイルが無ければ None
+    pruned: Option<Baseline>,
+}
+
+#[derive(Deserialize)]
+struct RecordBaselineParams {
+    /// `yogolint/baselineChanges` が返した値
+    #[serde(flatten)]
+    counts: BaselineCounts,
+    /// 直した分だけを除くか。false なら、今の報告を全て記録する
+    prune: bool,
+}
+
 /// 1ファイルの検査の結果
 struct Diagnosis {
     diagnostics: Vec<Diagnostic>,
@@ -306,6 +340,22 @@ impl<'a> Server<'a> {
                 Response::new_ok(request.id, json!({ "message": message }))
             }
             "yogolint/unknownWords" => Response::new_ok(request.id, json!({ "words": self.unknown_words()? })),
+            "yogolint/baselineChanges" => {
+                let changes = self.baseline_changes()?;
+                Response::new_ok(
+                    request.id,
+                    json!({ "baselines": changes.map(|changes| {
+                    changes.into_iter().map(|change| change.counts).collect::<Vec<_>>()
+                }) }),
+                )
+            }
+            "yogolint/recordBaseline" => match serde_json::from_value(request.params) {
+                Ok(params) => match self.record_baseline(params) {
+                    Ok(message) => Response::new_ok(request.id, json!({ "message": message })),
+                    Err(error) => Response::new_err(request.id, ErrorCode::RequestFailed as i32, format!("{error:#}")),
+                },
+                Err(error) => Response::new_err(request.id, ErrorCode::InvalidParams as i32, error.to_string()),
+            },
             _ => return self.reply_unsupported(request),
         };
         self.connection.sender.send(response.into())?;
@@ -435,6 +485,83 @@ impl<'a> Server<'a> {
             })
         });
         Ok(Some(words.collect()))
+    }
+
+    /// ベースラインごとに、記録し直したときの変化を調べる。設定を読めたフォルダが無ければ None。
+    /// CLI の `yogolint baseline` と同じく、根の下の対象ファイルを全て検査する
+    fn baseline_changes(&mut self) -> Result<Option<Vec<BaselineChange>>> {
+        let extracted = self.load_projects()?;
+        let mut changes: Vec<BaselineChange> = Vec::new();
+        for (project, files) in self.projects.iter().zip(&extracted) {
+            let Ok(loaded) = &project.state else {
+                continue;
+            };
+            let path = loaded.base_dir.join(BASELINE_FILE);
+            // 同じ根を持つフォルダが2つあっても、ベースラインは1つ
+            if changes.iter().any(|change| change.path == path) {
+                continue;
+            }
+            let findings = files
+                .iter()
+                .flat_map(|(path, language, text, extraction)| {
+                    let findings = loaded.linter.check_extraction(*language, text, extraction);
+                    findings.into_iter().map(|finding| FileFinding {
+                        path: path.clone(),
+                        finding,
+                    })
+                })
+                .collect();
+            let findings = reported(findings);
+            let all = Baseline::from_findings(&loaded.base_dir, &findings);
+            let (pruned, removed, added) = match &loaded.baseline {
+                Some(baseline) => {
+                    let (pruned, removed, added) = baseline.pruned(&loaded.base_dir, findings);
+                    (Some(pruned), removed, added)
+                }
+                None => (None, 0, findings.len()),
+            };
+            changes.push(BaselineChange {
+                counts: BaselineCounts {
+                    baseline: path.display().to_string(),
+                    exists: pruned.is_some(),
+                    removed,
+                    added,
+                },
+                path,
+                all,
+                pruned,
+            });
+        }
+        let is_loaded = self.projects.iter().any(|project| project.state.is_ok());
+        Ok(is_loaded.then_some(changes))
+    }
+
+    /// ベースラインを書き、結果の文を返す。利用者が確かめた件数と違っていれば書かない
+    fn record_baseline(&mut self, params: RecordBaselineParams) -> Result<String> {
+        let changes = self.baseline_changes()?.unwrap_or_default();
+        let change = changes
+            .into_iter()
+            .find(|change| change.counts == params.counts)
+            .context("確かめた後で報告が変わったので、記録しなかった。もう一度実行する")?;
+        let BaselineCounts { removed, added, .. } = change.counts;
+        let message = if params.prune {
+            let pruned = change
+                .pruned
+                .context("ベースラインが無いので、直した分だけを除くことはできない")?;
+            pruned.write(&change.path)?;
+            format!(
+                "{BASELINE_FILE} から、もう報告されない {removed} 件を除いた(残り {} 件)",
+                pruned.len()
+            )
+        } else {
+            change.all.write(&change.path)?;
+            format!(
+                "{BASELINE_FILE} に {} 件の報告を記録した({added} 件を加え、{removed} 件を除いた)",
+                change.all.len()
+            )
+        };
+        self.reload()?;
+        Ok(message)
     }
 
     fn handle_notification(&mut self, notification: Notification) -> Result<()> {

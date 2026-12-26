@@ -132,6 +132,58 @@ suite("yogolint", () => {
     await waitFor(view, (found) => found.length === 1);
   });
 
+  test("件数を確かめてから、ベースラインを記録する", async () => {
+    const baseline = vscode.Uri.joinPath(folder(), ".yogolint", "baseline.json");
+    const item = vscode.Uri.joinPath(folder(), "src", "item.ts");
+    const write = (text: string) => vscode.workspace.fs.writeFile(item, new TextEncoder().encode(text));
+    const recorded = async () => {
+      const text = new TextDecoder().decode(await vscode.workspace.fs.readFile(baseline));
+      return (JSON.parse(text).findings as { identifier: string; path: string }[])
+        .filter((entry) => entry.path === "src/item.ts")
+        .map((entry) => entry.identifier);
+    };
+    // 確認のダイアログはテストの中では開けないので、答えを決めて差し替える
+    const window = vscode.window as unknown as Record<string, unknown>;
+    const { showWarningMessage, showQuickPick } = vscode.window;
+    const record = () => vscode.commands.executeCommand<string | undefined>("yogolint.recordBaseline");
+    try {
+      await write("class OrderMgr {}\nclass UserMgr {}\n");
+      // やめれば書かない
+      window.showWarningMessage = async () => undefined;
+      assert.strictEqual(await record(), undefined);
+      await assert.rejects(async () => vscode.workspace.fs.stat(baseline));
+
+      let question = "";
+      window.showWarningMessage = async (message: string, _options: unknown, accept: string) => {
+        question = message;
+        return accept;
+      };
+      assert.match((await record()) ?? "", /件の報告を記録した/);
+      assert.match(question, /^記録に無い報告 \d+ 件を、ベースラインに加えますか\?$/);
+      assert.deepStrictEqual(await recorded(), ["OrderMgr", "UserMgr"]);
+
+      // 直した分だけ除く方が先にあり、新しい報告は加えない
+      await write("class OrderMgr {}\nclass StockMgr {}\n");
+      window.showQuickPick = async (choices: { label: string }[]) => {
+        assert.deepStrictEqual(
+          choices.map((choice) => choice.label),
+          ["直した分だけ除く(1 件)", "今の報告を全て記録し直す(1 件を加え、1 件を除く)"],
+        );
+        return choices[0];
+      };
+      assert.match((await record()) ?? "", /もう報告されない 1 件を除いた/);
+      assert.deepStrictEqual(await recorded(), ["OrderMgr"]);
+    } finally {
+      Object.assign(window, { showWarningMessage, showQuickPick });
+      await vscode.workspace.fs.delete(item);
+      await vscode.workspace.fs.delete(baseline);
+    }
+    // ベースラインが無くなれば、記録した報告は警告に戻る
+    const view = vscode.Uri.joinPath(folder(), "src", "view.tsx");
+    await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(view));
+    await waitFor(view, (found) => found.length === 1 && found[0].severity === vscode.DiagnosticSeverity.Warning);
+  });
+
   test("無効にすると報告を消し、有効に戻すと検査し直す", async () => {
     await addOrderMgr();
     await waitFor(source(), (found) => found.length > 0);
