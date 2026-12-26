@@ -53,10 +53,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo check --workspace --all-targets --locked
 
-  # VSCode 拡張の型検査と、VS Code の中で言語サーバーと話すテスト(画面が要るので xvfb で動かす)
+  # VSCode 拡張の型検査と、VS Code の中で言語サーバーと話すテスト(Linux は画面が要るので xvfb で動かす)
   vscode:
-    name: vscode extension
-    runs-on: ubuntu-latest
+    name: vscode extension (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     defaults:
       run:
         working-directory: editors/vscode
@@ -75,6 +79,9 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: xvfb-run -a npm test
+        if: runner.os == 'Linux'
+      - run: npm test
+        if: runner.os != 'Linux'
 
   # yogolint 自身を検査する。エラーがあれば失敗し、件数をジョブの要約に残す
   self-check:
