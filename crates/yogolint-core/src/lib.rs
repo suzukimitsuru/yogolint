@@ -172,6 +172,22 @@ impl Rule {
     }
 }
 
+/// 1件の報告。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Finding {
+    /// 識別子のうち該当する語の部分
+    pub location: Location,
+    pub identifier: String,
+    pub kind: Option<Kind>,
+    /// 該当する語(小文字)。識別子全体が対象のときは識別子
+    pub word: String,
+    pub rule: Rule,
+    pub severity: Severity,
+    pub message: String,
+    /// 置換候補
+    pub suggestions: Vec<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -194,20 +210,4 @@ pub struct Location {
     pub end_column: usize,
     pub start_byte: usize,
     pub end_byte: usize,
-}
-
-/// 1件の報告。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Finding {
-    /// 識別子のうち該当する語の部分
-    pub location: Location,
-    pub identifier: String,
-    pub kind: Option<Kind>,
-    /// 該当する語(小文字)。識別子全体が対象のときは識別子
-    pub word: String,
-    pub rule: Rule,
-    pub severity: Severity,
-    pub message: String,
-    /// 置換候補
-    pub suggestions: Vec<String>,
 }
