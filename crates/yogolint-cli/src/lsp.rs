@@ -266,7 +266,7 @@ impl<'a> Server<'a> {
                         .map(|path| canonical(&path))
                         .collect()
                 };
-                self.change_folders(&roots(params.event.removed), roots(params.event.added))?;
+                self.update_folders(&roots(params.event.removed), roots(params.event.added))?;
             }
             _ => {}
         }
@@ -289,7 +289,7 @@ impl<'a> Server<'a> {
     }
 
     /// ワークスペースから外したフォルダと、加えたフォルダを反映する
-    fn change_folders(&mut self, removed: &[PathBuf], added: Vec<PathBuf>) -> Result<()> {
+    fn update_folders(&mut self, removed: &[PathBuf], added: Vec<PathBuf>) -> Result<()> {
         // `--config` を指定していれば、フォルダに関わらずその設定だけを使う
         if self.projects.iter().any(|project| project.config_path.is_some()) {
             return Ok(());
