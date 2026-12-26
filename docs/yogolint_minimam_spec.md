@@ -271,9 +271,11 @@ orders
 | info | 参考として示す | 0 |
 | none | 報告しない | 0 |
 
+`--max-warnings` は、ESLint の利用者として慣れた同じ名前のオプションを参考にした。警告がその件数を超えたら終了コードを 1 にする。
+
 抑止の方法:
 
-- 行単位: `// yogolint-disable-next-line manager`(コメント記法は言語に合わせる)。
+- 行単位: `// yogolint-disable-next-line manager`(コメント記法は言語に合わせる)。ESLint の利用者として慣れた抑止コメント `eslint-disable-next-line` を参考にした。語を書けば、その語の報告だけを抑止する。
 - 設定の `ignore-words`・`exclude`。
 - 既存コード: `yogolint baseline` で現状の違反を記録し、以後は新しい違反だけを報告する。CIでは `--diff origin/main` で変更した定義だけを検査する(下記「baseline と --diff」)。
 
@@ -1729,7 +1731,7 @@ yogolint の機能やコードを作るときに参考にした物を、何を�
 | [SSW: Avoid generic names](https://www.ssw.com.au/rules/avoid-generic-names)・[Clean Code: Meaningful Names](https://gpcoder.gitbook.io/clean-code/the-key-principles-of-clean-code/meaningful-names) | manager・helper・data・info のような、意味の無い語・雑音語を避ける規則 | 禁止語辞書(付録B)の曖昧語と雑音語、規則 `denied-word` |
 | [Dialpad inclusive language](https://www.github.com/dialpad/inclusive-language)・[Inclusive Naming Initiative Tier 1](https://inclusivenaming.org/word-lists/tier-1/inclusive-naming-word-lists-v1.0) | 配慮の要る語(master・slave など)と置換候補の表、禁止する理由 | 禁止語辞書(付録B)の配慮語の `suggest`(置換候補)と `reason`(理由) |
 | 前段の命名規則lint([typescript-eslint naming-convention](https://typescript-eslint.io/rules/naming-convention/)・Ruff の pep8-naming・Checkstyle・revive・rustc の命名の警告) | 識別子の書式(camelCase・snake_case など)の検査 | 書式はこれらに任せ、yogolint は語彙だけを検査する範囲にした(「目的と範囲」) |
-| ESLint の抑止コメントと CLI | `eslint-disable-next-line` の抑止コメントと、警告の件数で失敗させる `--max-warnings` | 同じ形の `yogolint-disable-next-line`(語を書けばその語だけを抑止する)と `--max-warnings N`(「照合規則と重大度」) |
+| [ESLint](https://eslint.org/) の抑止コメントと CLI(ESLint の利用者として慣れた物) | `eslint-disable-next-line` の抑止コメントと、警告の件数で失敗させる `--max-warnings` | 同じ形の `yogolint-disable-next-line`(語を書けばその語だけを抑止する)と `--max-warnings N`(「照合規則と重大度」) |
 | [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html) と GitHub のコードスキャン(`github/codeql-action/upload-sarif`) | 静的解析の結果の共通形式と、GitHub が SARIF を読む決まり(相対パスをリポジトリの根から解決する、`partialFingerprints` を行の内容から作る) | `crates/yogolint-cli/src/sarif.rs` の `--format sarif`(「SARIF 出力」)。`partialFingerprints` は出さず upload-sarif に任せる |
 | [Language Server Protocol](https://microsoft.github.io/language-server-protocol/) | `textDocument/publishDiagnostics`・`workspace/didChangeWatchedFiles` と、位置を UTF-16 の単位で数える決まり | 言語サーバーの報告と再検査の契機(「VSCode連携(「問題」パネルへの報告)」「言語サーバー」) |
 | git の `merge-base` | 参照と HEAD の分岐点を求める仕組み | `crates/yogolint-cli/src/diff.rs` の `--diff <ref>`。分岐点から変えた行にある定義だけを報告する(「baseline と --diff」) |
