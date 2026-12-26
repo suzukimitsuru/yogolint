@@ -48,17 +48,17 @@ const DOMAIN_DICTIONARY_EXAMPLE: &str = r#"
 /// 根に設定とドメイン辞書を作る。既にあるファイルは変えない。作ったファイルの名前を返す
 pub fn create_files(root: &Path) -> Result<Vec<&'static str>> {
     let dictionary = format!("{DOMAIN_DICTIONARY_HEADER}{DOMAIN_DICTIONARY_EXAMPLE}");
-    let mut created = Vec::new();
+    let mut created_files = Vec::new();
     for (name, text) in [
         (CONFIG_FILE, CONFIG_TEMPLATE),
         (DOMAIN_DICTIONARY_FILE, dictionary.as_str()),
     ] {
         let path = root.join(name);
         if write_new(&path, text).with_context(|| format!("{} を作れない", path.display()))? {
-            created.push(name);
+            created_files.push(name);
         }
     }
-    Ok(created)
+    Ok(created_files)
 }
 
 /// ファイルが無ければ書く。書いたら true
@@ -129,11 +129,11 @@ mod tests {
         let default = format!("{:?}", Config::default());
         assert_eq!(format!("{:?}", Config::from_toml(CONFIG_TEMPLATE).unwrap()), default);
         // 項目の行頭の `# ` を消しても、既定値と同じになる
-        let is_item =
+        let is_entry =
             |line: &str| line.starts_with('[') || line.split_once(" = ").is_some_and(|(key, _)| !key.contains(' '));
         let text: String = CONFIG_TEMPLATE
             .lines()
-            .filter_map(|line| line.strip_prefix("# ").filter(|line| is_item(line)))
+            .filter_map(|line| line.strip_prefix("# ").filter(|line| is_entry(line)))
             .map(|line| format!("{line}\n"))
             .collect();
         assert_eq!(text.lines().count(), 6, "{text}");
@@ -144,7 +144,7 @@ mod tests {
         // 辞書の例も、`# ` を消せば読める
         let example: String = DOMAIN_DICTIONARY_EXAMPLE
             .lines()
-            .filter_map(|line| line.strip_prefix("# ").filter(|line| is_item(line)))
+            .filter_map(|line| line.strip_prefix("# ").filter(|line| is_entry(line)))
             .map(|line| format!("{line}\n"))
             .collect();
         let dictionary = DictFile::parse("domain.toml", &format!("{DOMAIN_DICTIONARY_HEADER}{example}")).unwrap();

@@ -55,8 +55,8 @@ fn rule_descriptor(rule: Rule) -> Value {
     descriptor
 }
 
-fn result(item: &FileFinding) -> Value {
-    let finding = &item.finding;
+fn result(file_finding: &FileFinding) -> Value {
+    let finding = &file_finding.finding;
     let text = if finding.identifier.is_empty() {
         message(finding)
     } else {
@@ -78,7 +78,7 @@ fn result(item: &FileFinding) -> Value {
         "message": { "text": text },
         "locations": [{
             "physicalLocation": {
-                "artifactLocation": artifact_location(&item.path),
+                "artifactLocation": artifact_location(&file_finding.path),
                 "region": region,
             }
         }],
@@ -109,15 +109,15 @@ fn artifact_location(path: &Path) -> Value {
 
 /// URI のパスに使えない文字(空白・`%`・`#`・`?`・英数字以外の文字など)を、UTF-8 のバイトごとに `%XX` にする
 fn encode_uri_path(path: &str) -> String {
-    let mut encoded = String::with_capacity(path.len());
+    let mut encoded_path = String::with_capacity(path.len());
     for byte in path.bytes() {
         if byte.is_ascii_alphanumeric() || b"-._~/:@!$&'()*+,;=".contains(&byte) {
-            encoded.push(byte as char);
+            encoded_path.push(byte as char);
         } else {
-            encoded.push_str(&format!("%{byte:02X}"));
+            encoded_path.push_str(&format!("%{byte:02X}"));
         }
     }
-    encoded
+    encoded_path
 }
 
 #[cfg(test)]

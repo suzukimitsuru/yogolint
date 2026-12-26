@@ -75,7 +75,7 @@ impl Layer {
 }
 
 /// バイナリに埋め込んだ標準辞書(domain 層は持たない)。
-pub const BUILTIN: [(Layer, &str); 6] = [
+pub const BUILTIN_DICTIONARIES: [(Layer, &str); 6] = [
     (Layer::Verbs, include_str!("../dicts/verbs.toml")),
     (Layer::Nouns, include_str!("../dicts/nouns.toml")),
     (Layer::Abbrev, include_str!("../dicts/abbrev.toml")),
@@ -85,7 +85,10 @@ pub const BUILTIN: [(Layer, &str); 6] = [
 ];
 
 pub fn builtin_text(layer: Layer) -> Option<&'static str> {
-    BUILTIN.iter().find(|(l, _)| *l == layer).map(|(_, text)| *text)
+    BUILTIN_DICTIONARIES
+        .iter()
+        .find(|(l, _)| *l == layer)
+        .map(|(_, text)| *text)
 }
 
 /// 品詞は1つでも配列でもよい。
@@ -210,8 +213,8 @@ pub struct DictError {
 }
 
 impl fmt::Display for DictError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}", self.source_name, self.message)
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}: {}", self.source_name, self.message)
     }
 }
 
@@ -271,7 +274,7 @@ fn removed_key_message(text: &str) -> Option<String> {
 #[derive(Debug, Clone)]
 pub struct AllowedWord {
     /// 原形(forms から引いたときは登録した語)
-    pub base: String,
+    pub lemma: String,
     pub pos: Vec<String>,
     pub layer: Layer,
 }
@@ -279,7 +282,7 @@ pub struct AllowedWord {
 /// 避ける同義語・展開すべき略語
 #[derive(Debug, Clone)]
 pub struct AvoidWord {
-    pub canonical: String,
+    pub canonical_word: String,
     pub canonical_pos: Vec<String>,
     pub severity: Severity,
     pub layer: Layer,
@@ -312,9 +315,9 @@ pub struct DeniedPattern {
 /// 全層を合わせた照合用の索引。
 #[derive(Debug, Clone, Default)]
 pub struct Dictionary {
-    pub allowed: HashMap<String, AllowedWord>,
-    pub avoid: HashMap<String, AvoidWord>,
-    pub denied: HashMap<String, DeniedWord>,
+    pub allowed_words: HashMap<String, AllowedWord>,
+    pub avoided_words: HashMap<String, AvoidWord>,
+    pub denied_words: HashMap<String, DeniedWord>,
     pub patterns: Vec<DeniedPattern>,
     /// 数字を含む語(`utf8` など)。長い順
     pub digit_words: Vec<String>,
@@ -324,10 +327,10 @@ pub struct Dictionary {
 
 impl Dictionary {
     /// 埋め込み辞書の `builtin` 層と、利用者のドメイン辞書から索引を作る。
-    pub fn load(builtin: &[Layer], domain: Option<&DictFile>) -> Result<Dictionary, DictError> {
+    pub fn load(builtin_layers: &[Layer], domain: Option<&DictFile>) -> Result<Dictionary, DictError> {
         let mut files: Vec<DictFile> = Vec::new();
-        for (layer, text) in BUILTIN {
-            if builtin.contains(&layer) {
+        for (layer, text) in BUILTIN_DICTIONARIES {
+            if builtin_layers.contains(&layer) {
                 files.push(DictFile::parse(&format!("builtin:{}", layer.as_str()), text)?);
             }
         }
@@ -348,9 +351,9 @@ impl Dictionary {
             dictionary.add_file(file)?;
         }
         let mut digit_words: Vec<String> = dictionary
-            .allowed
+            .allowed_words
             .keys()
-            .chain(dictionary.denied.keys())
+            .chain(dictionary.denied_words.keys())
             .filter(|word| word.bytes().any(|byte| byte.is_ascii_digit()))
             .cloned()
             .collect();
@@ -369,12 +372,14 @@ impl Dictionary {
                 self.add_allowed(&form.to_ascii_lowercase(), &word, &pos, file.layer);
             }
             for avoid in &term.avoid {
-                self.avoid.entry(avoid.to_ascii_lowercase()).or_insert(AvoidWord {
-                    canonical: word.clone(),
-                    canonical_pos: pos.clone(),
-                    severity: term.severity.unwrap_or(Severity::Warning),
-                    layer: file.layer,
-                });
+                self.avoided_words
+                    .entry(avoid.to_ascii_lowercase())
+                    .or_insert(AvoidWord {
+                        canonical_word: word.clone(),
+                        canonical_pos: pos.clone(),
+                        severity: term.severity.unwrap_or(Severity::Warning),
+                        layer: file.layer,
+                    });
             }
         }
         for (pos, words) in &file.words {
@@ -382,7 +387,10 @@ impl Dictionary {
             for word in words {
                 let word = word.to_ascii_lowercase();
                 // english・tech 層の語は、他の層に同じ語があれば品詞を足さない(他の層の品詞を優先する)
-                let from_other_layer = self.allowed.get(&word).is_some_and(|entry| entry.layer != file.layer);
+                let from_other_layer = self
+                    .allowed_words
+                    .get(&word)
+                    .is_some_and(|entry| entry.layer != file.layer);
                 if !file.layer.is_general() || !from_other_layer {
                     self.add_allowed(&word, &word, &pos, file.layer);
                 }
@@ -391,14 +399,14 @@ impl Dictionary {
         for entry in &file.deny {
             // ドメイン辞書に同じ禁止語があれば、標準辞書の項目は異表記も含めて使わない
             let is_overridden = |word: &str| {
-                self.denied
+                self.denied_words
                     .get(word)
-                    .is_some_and(|denied| denied.layer == Layer::Domain && file.layer != Layer::Domain)
+                    .is_some_and(|entry| entry.layer == Layer::Domain && file.layer != Layer::Domain)
             };
             if is_overridden(&entry.word.to_ascii_lowercase()) {
                 continue;
             }
-            let denied = DeniedWord {
+            let denied_word = DeniedWord {
                 word: entry.word.to_ascii_lowercase(),
                 reason: entry.reason.clone(),
                 suggest: entry.suggest.clone(),
@@ -409,11 +417,11 @@ impl Dictionary {
                 layer: file.layer,
             };
             for alias in &entry.avoid {
-                self.denied
+                self.denied_words
                     .entry(alias.to_ascii_lowercase())
-                    .or_insert_with(|| denied.clone());
+                    .or_insert_with(|| denied_word.clone());
             }
-            self.denied.insert(denied.word.clone(), denied);
+            self.denied_words.insert(denied_word.word.clone(), denied_word);
         }
         for (words, number) in [
             (&file.numbers.version, Number::Version),
@@ -439,12 +447,15 @@ impl Dictionary {
         Ok(())
     }
 
-    fn add_allowed(&mut self, word: &str, base: &str, pos: &[String], layer: Layer) {
-        let entry = self.allowed.entry(word.to_string()).or_insert_with(|| AllowedWord {
-            base: base.to_string(),
-            pos: vec![],
-            layer,
-        });
+    fn add_allowed(&mut self, word: &str, lemma: &str, pos: &[String], layer: Layer) {
+        let entry = self
+            .allowed_words
+            .entry(word.to_string())
+            .or_insert_with(|| AllowedWord {
+                lemma: lemma.to_string(),
+                pos: vec![],
+                layer,
+            });
         for p in pos {
             if !entry.pos.contains(p) {
                 entry.pos.push(p.clone());
@@ -455,10 +466,10 @@ impl Dictionary {
     /// 文脈で意味が変わる禁止語(辞書で `context-word = true` の語)
     pub fn context_words(&self) -> Vec<&str> {
         let mut words: Vec<&str> = self
-            .denied
+            .denied_words
             .values()
-            .filter(|denied| denied.context_word)
-            .map(|denied| denied.word.as_str())
+            .filter(|entry| entry.context_word)
+            .map(|entry| entry.word.as_str())
             .collect();
         words.sort_unstable();
         words.dedup();
@@ -466,7 +477,7 @@ impl Dictionary {
     }
 
     pub fn is_allowed(&self, word: &str) -> bool {
-        self.allowed.contains_key(word)
+        self.allowed_words.contains_key(word)
     }
 }
 
@@ -479,8 +490,8 @@ mod tests {
         let dictionary = Dictionary::load(&Layer::ALL, None).unwrap();
         assert!(dictionary.is_allowed("get"));
         assert!(dictionary.is_allowed("haystack"));
-        assert_eq!(dictionary.avoid["retrieve"].canonical, "get");
-        assert_eq!(dictionary.denied["mgr"].word, "manager");
+        assert_eq!(dictionary.avoided_words["retrieve"].canonical_word, "get");
+        assert_eq!(dictionary.denied_words["mgr"].word, "manager");
         assert!(dictionary.digit_words.contains(&"utf8".to_string()));
     }
 
@@ -494,16 +505,16 @@ mod tests {
         )
         .unwrap();
         let dictionary = Dictionary::load(&Layer::ALL, Some(&domain)).unwrap();
-        let manager = &dictionary.denied["manager"];
+        let manager = &dictionary.denied_words["manager"];
         assert_eq!(manager.reason.as_deref(), Some("own"));
         assert_eq!(manager.severity, Severity::Error);
         assert_eq!(manager.position, Position::Any);
         // 標準辞書の項目の異表記も使わない
-        assert!(!dictionary.denied.contains_key("mgr"));
+        assert!(!dictionary.denied_words.contains_key("mgr"));
         // ドメイン辞書の異表記も、標準辞書の禁止語より優先する
-        assert_eq!(dictionary.denied["info"].word, "stock");
+        assert_eq!(dictionary.denied_words["info"].word, "stock");
         // 他の標準の禁止語はそのまま
-        assert_eq!(dictionary.denied["util"].layer, Layer::Deny);
+        assert_eq!(dictionary.denied_words["util"].layer, Layer::Deny);
     }
 
     #[test]
@@ -533,9 +544,9 @@ mod tests {
         )
         .unwrap();
         let dictionary = Dictionary::from_files(&[english, domain]).unwrap();
-        assert_eq!(dictionary.allowed["order"].pos, ["noun"]);
-        assert_eq!(dictionary.allowed["order"].layer, Layer::Domain);
-        assert_eq!(dictionary.allowed["haystack"].layer, Layer::English);
+        assert_eq!(dictionary.allowed_words["order"].pos, ["noun"]);
+        assert_eq!(dictionary.allowed_words["order"].layer, Layer::Domain);
+        assert_eq!(dictionary.allowed_words["haystack"].layer, Layer::English);
         assert!(DictFile::parse("test", "version = 1\nlayer = \"english\"\n[words]\nnouns = [\"x\"]\n").is_err());
     }
 
@@ -555,13 +566,13 @@ mod tests {
     }
 
     #[test]
-    fn forms_point_to_base() {
+    fn forms_point_to_lemma() {
         let file = DictFile::parse(
             "test",
             "version = 1\nlayer = \"domain\"\n[[terms]]\nword = \"order\"\npos = \"noun\"\nforms = [\"orders\"]\n",
         )
         .unwrap();
         let dictionary = Dictionary::from_files(&[file]).unwrap();
-        assert_eq!(dictionary.allowed["orders"].base, "order");
+        assert_eq!(dictionary.allowed_words["orders"].lemma, "order");
     }
 }

@@ -22,7 +22,7 @@ fn glob_set(patterns: &[String]) -> Result<GlobSet> {
 
 /// 設定の言語・include・exclude で、ファイルを検査するかを決める
 pub struct Filter {
-    base: PathBuf,
+    root: PathBuf,
     languages: Vec<Language>,
     include: GlobSet,
     has_include_patterns: bool,
@@ -30,9 +30,9 @@ pub struct Filter {
 }
 
 impl Filter {
-    pub fn new(base_dir: &Path, config: &Config, languages: &[Language]) -> Result<Filter> {
+    pub fn new(root: &Path, config: &Config, languages: &[Language]) -> Result<Filter> {
         Ok(Filter {
-            base: base_dir.canonicalize().unwrap_or_else(|_| base_dir.to_path_buf()),
+            root: root.canonicalize().unwrap_or_else(|_| root.to_path_buf()),
             languages: languages.to_vec(),
             include: glob_set(&config.include)?,
             has_include_patterns: !config.include.is_empty(),
@@ -41,7 +41,7 @@ impl Filter {
     }
 
     /// 検査するならその言語を返す。`explicit` は、パスを直に指定されたこと(include を見ない)
-    pub fn language(&self, path: &Path, explicit: bool) -> Option<Language> {
+    pub fn language(&self, path: &Path, is_explicit: bool) -> Option<Language> {
         let extension = path.extension()?.to_str()?;
         // .tsx は文法が別でも、設定の名前は typescript なので名前で比べる
         let language = Language::from_extension(extension).filter(|language| {
@@ -50,12 +50,12 @@ impl Filter {
                 .any(|enabled_language| enabled_language.name() == language.name())
         })?;
         // glob は設定ファイルのあるディレクトリからの相対パスに照合する
-        let absolute = path.canonicalize().ok()?;
-        let relative = absolute.strip_prefix(&self.base).unwrap_or(&absolute);
+        let absolute_path = path.canonicalize().ok()?;
+        let relative = absolute_path.strip_prefix(&self.root).unwrap_or(&absolute_path);
         if self.exclude.is_match(relative) {
             return None;
         }
-        if !explicit && self.has_include_patterns && !self.include.is_match(relative) {
+        if !is_explicit && self.has_include_patterns && !self.include.is_match(relative) {
             return None;
         }
         Some(language)

@@ -132,8 +132,8 @@ fn match_digit_word(bytes: &[u8], index: usize, start: usize, end: usize, digit_
         }
         let ends_at_boundary = bytes[stop].is_ascii_uppercase() || !bytes[stop].is_ascii_alphanumeric();
         // 小文字だけの続き(utf8octets)は、語の最後が数字なら境界とみなす
-        let digit_then_lower = bytes[stop - 1].is_ascii_digit() && bytes[stop].is_ascii_lowercase();
-        (ends_at_boundary || digit_then_lower).then_some(word.len())
+        let is_lower_after_digit = bytes[stop - 1].is_ascii_digit() && bytes[stop].is_ascii_lowercase();
+        (ends_at_boundary || is_lower_after_digit).then_some(word.len())
     })
 }
 
@@ -141,7 +141,7 @@ fn match_digit_word(bytes: &[u8], index: usize, start: usize, end: usize, digit_
 fn split_case(identifier: &str, start: usize, end: usize, words: &mut Vec<Word>) {
     let bytes = identifier.as_bytes();
     let mut token_start: Option<usize> = None;
-    let push = |from: usize, to: usize, words: &mut Vec<Word>| {
+    let add_word = |from: usize, to: usize, words: &mut Vec<Word>| {
         if from < to {
             words.push(Word {
                 text: identifier[from..to].to_ascii_lowercase(),
@@ -152,31 +152,31 @@ fn split_case(identifier: &str, start: usize, end: usize, words: &mut Vec<Word>)
         }
     };
     for index in start..end {
-        let current = bytes[index];
-        if !current.is_ascii_alphabetic() {
+        let current_byte = bytes[index];
+        if !current_byte.is_ascii_alphabetic() {
             if let Some(from) = token_start.take() {
-                push(from, index, words);
+                add_word(from, index, words);
             }
             continue;
         }
         match token_start {
             None => token_start = Some(index),
             Some(from) => {
-                let previous = bytes[index - 1];
-                if previous.is_ascii_lowercase() && current.is_ascii_uppercase() {
+                let previous_byte = bytes[index - 1];
+                if previous_byte.is_ascii_lowercase() && current_byte.is_ascii_uppercase() {
                     // parseJson → parse / Json
-                    push(from, index, words);
+                    add_word(from, index, words);
                     token_start = Some(index);
-                } else if previous.is_ascii_uppercase() && current.is_ascii_lowercase() && index - 1 > from {
+                } else if previous_byte.is_ascii_uppercase() && current_byte.is_ascii_lowercase() && index - 1 > from {
                     // HTMLInput → HTML / Input
-                    push(from, index - 1, words);
+                    add_word(from, index - 1, words);
                     token_start = Some(index - 1);
                 }
             }
         }
     }
     if let Some(from) = token_start {
-        push(from, end, words);
+        add_word(from, end, words);
     }
 }
 

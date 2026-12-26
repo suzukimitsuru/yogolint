@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
-fn yogolint(directory: &Path, args: &[&str]) -> Output {
+fn run_command(directory: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_yogolint"))
         .current_dir(directory)
         .args(args)
@@ -27,14 +27,14 @@ fn project(files: &[(&str, &str)]) -> tempfile::TempDir {
 #[test]
 fn check_reports_and_sets_exit_code() {
     let directory = project(&[("src/lib.rs", "struct OrderMgr;\nfn get_value() {}\n")]);
-    let output = yogolint(directory.path(), &["check"]);
+    let output = run_command(directory.path(), &["check"]);
     assert_eq!(output.status.code(), Some(0), "warnings only");
     let text = stdout(&output);
     assert!(text.contains("src/lib.rs:1:13"), "{text}");
     assert!(text.contains("[denied-word]"), "{text}");
 
     let directory = project(&[("src/lib.rs", "fn load() { let foo = 1; }\n")]);
-    let output = yogolint(directory.path(), &["check"]);
+    let output = run_command(directory.path(), &["check"]);
     assert_eq!(output.status.code(), Some(1), "errors fail");
 }
 
@@ -42,13 +42,13 @@ fn check_reports_and_sets_exit_code() {
 fn max_warnings_fails_when_exceeded() {
     let directory = project(&[("src/lib.rs", "struct OrderMgr;\n")]);
     assert_eq!(
-        yogolint(directory.path(), &["check", "--max-warnings", "0"])
+        run_command(directory.path(), &["check", "--max-warnings", "0"])
             .status
             .code(),
         Some(1)
     );
     assert_eq!(
-        yogolint(directory.path(), &["check", "--max-warnings", "1"])
+        run_command(directory.path(), &["check", "--max-warnings", "1"])
             .status
             .code(),
         Some(0)
@@ -59,7 +59,7 @@ fn max_warnings_fails_when_exceeded() {
 fn sarif_output() {
     // 英字以外の文字の後でも、列は文字単位で数える
     let directory = project(&[("src/lib.rs", "/* 注文 */ struct OrderMgr;\n")]);
-    let output = yogolint(directory.path(), &["check", "--format", "sarif"]);
+    let output = run_command(directory.path(), &["check", "--format", "sarif"]);
     let report: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
     assert_eq!(report["version"], "2.1.0");
     let run = &report["runs"][0];
@@ -78,14 +78,14 @@ fn sarif_output() {
     assert_eq!(result["properties"]["identifier"], "OrderMgr");
     // 要約は標準エラーに出し、終了コードは text と同じ
     assert!(String::from_utf8_lossy(&output.stderr).contains("1 ファイル"));
-    let text = yogolint(directory.path(), &["check"]);
+    let text = run_command(directory.path(), &["check"]);
     assert_eq!(output.status.code(), text.status.code());
 }
 
 #[test]
 fn json_output() {
     let directory = project(&[("src/lib.rs", "fn retrieve_value() {}\n")]);
-    let output = yogolint(directory.path(), &["check", "--format", "json"]);
+    let output = run_command(directory.path(), &["check", "--format", "json"]);
     let report: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
     let finding = &report["findings"][0];
     assert_eq!(finding["rule"], "avoided-word");
@@ -109,7 +109,7 @@ fn config_include_exclude_and_domain_dictionary() {
         ("src/generated/out.rs", "struct Kingaku;\n"),
         ("other/lib.rs", "struct Kingaku;\n"),
     ]);
-    let output = yogolint(directory.path(), &["check"]);
+    let output = run_command(directory.path(), &["check"]);
     assert_eq!(stdout(&output), "", "{}", String::from_utf8_lossy(&output.stderr));
 }
 
@@ -119,7 +119,7 @@ fn rule_settings_change_severity_and_reject_typos() {
         ("src/lib.rs", "fn user_delete() {}\n"),
         ("yogolint.toml", "[rules]\nfunction-noun-verb-order = \"error\"\n"),
     ]);
-    let output = yogolint(directory.path(), &["check"]);
+    let output = run_command(directory.path(), &["check"]);
     assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
     assert!(stdout(&output).contains("[function-noun-verb-order]"));
 
@@ -128,7 +128,7 @@ fn rule_settings_change_severity_and_reject_typos() {
         "[rules]\nnoun-verb-order = \"none\"\n",
     )
     .unwrap();
-    assert_eq!(yogolint(directory.path(), &["check"]).status.code(), Some(2));
+    assert_eq!(run_command(directory.path(), &["check"]).status.code(), Some(2));
 }
 
 #[test]
@@ -137,7 +137,7 @@ fn words_lists_unknown_words_by_count() {
         "src/lib.rs",
         "struct KingakuTotal;\nfn load(kingaku: u32, shukka: u32) {}\n",
     )]);
-    let output = yogolint(directory.path(), &["words", "--format", "json"]);
+    let output = run_command(directory.path(), &["words", "--format", "json"]);
     let counts: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
     assert_eq!(counts[0]["word"], "kingaku");
     assert_eq!(counts[0]["count"], 2);
@@ -150,7 +150,7 @@ fn context_words_must_be_context_denied_words() {
         ("src/lib.rs", "fn load(flag: u8) {}\n"),
         ("yogolint.toml", "[rules.denied-word]\ncontext-words = [\"flag\"]\n"),
     ]);
-    let output = yogolint(directory.path(), &["check"]);
+    let output = run_command(directory.path(), &["check"]);
     assert!(stdout(&output).contains("[denied-word]"), "{}", stdout(&output));
 
     fs::write(
@@ -158,7 +158,7 @@ fn context_words_must_be_context_denied_words() {
         "[rules.denied-word]\ncontext-words = [\"data\"]\n",
     )
     .unwrap();
-    let output = yogolint(directory.path(), &["check"]);
+    let output = run_command(directory.path(), &["check"]);
     assert_eq!(output.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&output.stderr).contains("context-words"));
 }
@@ -169,14 +169,14 @@ fn words_writes_domain_dictionary_draft() {
         "src/lib.rs",
         "struct KingakuTotal;\nfn load(kingaku: u32, shukka: u32) {}\n",
     )]);
-    let output = yogolint(directory.path(), &["words", "--format", "toml"]);
+    let output = run_command(directory.path(), &["words", "--format", "toml"]);
     assert_eq!(output.status.code(), Some(0));
     let draft = stdout(&output);
     // 下書きはそのまま辞書として読める
     let dictionaries = directory.path().join(".yogolint/dicts");
     fs::create_dir_all(&dictionaries).unwrap();
     fs::write(dictionaries.join("domain.toml"), &draft).unwrap();
-    let output = yogolint(directory.path(), &["check"]);
+    let output = run_command(directory.path(), &["check"]);
     assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
     assert!(!stdout(&output).contains("[unknown-word]"), "{draft}");
 }
@@ -185,15 +185,15 @@ fn words_writes_domain_dictionary_draft() {
 fn dicts_export_writes_read_only_references() {
     let directory = project(&[("src/lib.rs", "struct OrderMgr;\n"), ("yogolint.toml", "")]);
     let references = directory.path().join(".yogolint/dicts/general");
-    let export = |current: &Path, args: &[&str]| {
-        let output = yogolint(current, &[&["dicts", "export"], args].concat());
+    let export = |current_directory: &Path, args: &[&str]| {
+        let output = run_command(current_directory, &[&["dicts", "export"], args].concat());
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         stdout(&output)
     };
     // 下位のディレクトリで実行しても、根に書き出す
-    let written = export(&directory.path().join("src"), &["--layer", "verbs,deny"]);
+    let written_paths = export(&directory.path().join("src"), &["--layer", "verbs,deny"]);
     assert_eq!(
-        written,
+        written_paths,
         "../.yogolint/dicts/general/verbs.toml\n../.yogolint/dicts/general/deny.toml\n"
     );
     let deny = references.join("deny.toml");
@@ -210,7 +210,7 @@ fn dicts_export_writes_read_only_references() {
     // 書き出したファイルは、壊れていても検査に影響しない
     fs::remove_file(references.join("tech.toml")).unwrap();
     fs::write(references.join("tech.toml"), "broken").unwrap();
-    let text = stdout(&yogolint(directory.path(), &["check"]));
+    let text = stdout(&run_command(directory.path(), &["check"]));
     assert!(text.contains("[denied-word]"), "{text}");
 }
 
@@ -224,20 +224,20 @@ fn finds_root_in_parent_directories() {
         ("src/order/lib.rs", "struct ShukkaDate;\nstruct OrderMgr;\n"),
     ]);
     // yogolint.toml が無くても、.yogolint/ があれば根とする
-    let current = directory.path().join("src/order");
-    let text = stdout(&yogolint(&current, &["check"]));
+    let current_directory = directory.path().join("src/order");
+    let text = stdout(&run_command(&current_directory, &["check"]));
     assert!(text.starts_with("../../src/order/lib.rs:2:13"), "{text}");
     assert!(!text.contains("ShukkaDate"), "{text}");
-    let text = stdout(&yogolint(&current, &["check", "lib.rs"]));
+    let text = stdout(&run_command(&current_directory, &["check", "lib.rs"]));
     assert!(text.starts_with("lib.rs:2:13"), "{text}");
 
     // 根で記録したベースラインは、下位のディレクトリでも効く
-    assert!(yogolint(directory.path(), &["baseline"]).status.success());
-    assert_eq!(stdout(&yogolint(&current, &["check"])), "");
+    assert!(run_command(directory.path(), &["baseline"]).status.success());
+    assert_eq!(stdout(&run_command(&current_directory, &["check"])), "");
 
     // 近い方の根を使う
-    fs::write(current.join("yogolint.toml"), "").unwrap();
-    let text = stdout(&yogolint(&current, &["check"]));
+    fs::write(current_directory.join("yogolint.toml"), "").unwrap();
+    let text = stdout(&run_command(&current_directory, &["check"]));
     assert!(text.contains("ShukkaDate"), "{text}");
 }
 
@@ -245,7 +245,7 @@ fn finds_root_in_parent_directories() {
 fn old_layout_shows_how_to_move() {
     let fails_with = |files: &[(&str, &str)], expected: &str| {
         let directory = project(files);
-        let output = yogolint(directory.path(), &["check"]);
+        let output = run_command(directory.path(), &["check"]);
         let error = String::from_utf8_lossy(&output.stderr).into_owned();
         assert_eq!(output.status.code(), Some(2), "{error}");
         assert!(error.contains(expected), "{error}");
@@ -268,10 +268,10 @@ fn baseline_hides_recorded_findings_only() {
         "src/lib.rs",
         "struct OrderMgr;\nfn load() { let mgr = 0; }\nfn save() { let mgr = 0; }\n",
     )]);
-    let output = yogolint(directory.path(), &["baseline"]);
+    let output = run_command(directory.path(), &["baseline"]);
     assert!(output.status.success());
     assert!(directory.path().join(".yogolint/baseline.json").is_file());
-    let output = yogolint(directory.path(), &["check", "--max-warnings", "0"]);
+    let output = run_command(directory.path(), &["check", "--max-warnings", "0"]);
     assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
     assert_eq!(stdout(&output), "");
 
@@ -281,7 +281,7 @@ fn baseline_hides_recorded_findings_only() {
         "\n\nstruct OrderMgr;\nfn load() { let mgr = 0; }\nfn save() { let mgr = 0; }\nfn copy() { let mgr = 0; }\nstruct UserMgr;\n",
     )
     .unwrap();
-    let output = yogolint(directory.path(), &["check", "--format", "json"]);
+    let output = run_command(directory.path(), &["check", "--format", "json"]);
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     let identifiers: Vec<&str> = report["findings"]
         .as_array()
@@ -295,7 +295,7 @@ fn baseline_hides_recorded_findings_only() {
 
     // 記録した報告が無くなれば、もう無い件数として数える
     fs::write(directory.path().join("src/lib.rs"), "fn load() {}\n").unwrap();
-    let output = yogolint(directory.path(), &["check", "--format", "json"]);
+    let output = run_command(directory.path(), &["check", "--format", "json"]);
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["summary"]["stale_baseline"], 3);
 }
@@ -306,7 +306,7 @@ fn baseline_prune_removes_fixed_findings_only() {
         ("src/lib.rs", "struct OrderMgr;\nstruct UserMgr;\n"),
         ("src/book.rs", "struct BookMgr;\n"),
     ]);
-    let prune = || yogolint(directory.path(), &["baseline", "--prune"]);
+    let prune = || run_command(directory.path(), &["baseline", "--prune"]);
     let error = |output: &std::process::Output| String::from_utf8_lossy(&output.stderr).into_owned();
     // 記録が無ければ、作らずに止まる
     let output = prune();
@@ -315,7 +315,7 @@ fn baseline_prune_removes_fixed_findings_only() {
     let path = directory.path().join(".yogolint/baseline.json");
     assert!(!path.exists());
 
-    assert!(yogolint(directory.path(), &["baseline"]).status.success());
+    assert!(run_command(directory.path(), &["baseline"]).status.success());
     let recorded = fs::read_to_string(&path).unwrap();
     // 直した物が無ければ、同じ内容のまま
     assert!(prune().status.success());
@@ -333,7 +333,7 @@ fn baseline_prune_removes_fixed_findings_only() {
     let message = error(&output);
     assert!(message.contains("2 件を除いた(残り 1 件)"), "{message}");
     assert!(message.contains("記録に無い報告が 1 件"), "{message}");
-    let text = stdout(&yogolint(directory.path(), &["check"]));
+    let text = stdout(&run_command(directory.path(), &["check"]));
     assert!(text.contains("StockMgr") && !text.contains("OrderMgr"), "{text}");
 }
 
@@ -360,10 +360,10 @@ fn diff_reports_changed_lines_only() {
     )
     .unwrap();
     fs::write(directory.path().join("src/new.rs"), "struct ItemMgr;\n").unwrap();
-    let text = stdout(&yogolint(directory.path(), &["check", "--diff", "main"]));
+    let text = stdout(&run_command(directory.path(), &["check", "--diff", "main"]));
     assert!(text.contains("UserMgr") && text.contains("ItemMgr"), "{text}");
     assert!(!text.contains("OrderMgr"), "{text}");
 
-    let output = yogolint(directory.path(), &["check", "--diff", "no-such-branch"]);
+    let output = run_command(directory.path(), &["check", "--diff", "no-such-branch"]);
     assert_eq!(output.status.code(), Some(2));
 }

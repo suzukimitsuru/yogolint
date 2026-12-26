@@ -8,3 +8,8 @@ allow-compound-words = false
 min-word-length = 2
 allow-single-letter = ["i", "j", "k", "n", "x", "y"]
 ignore-words = []
+
+# 列挙子は型の名前と続けて読む(Position::Last、Severity::None)。形容詞や代名詞で終わっても意味が分かる
+[rules.constant-last-word-part-of-speech]
+severity = "info"
+allow = ["noun", "adjective", "determiner", "pronoun"]

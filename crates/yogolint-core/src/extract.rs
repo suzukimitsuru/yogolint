@@ -73,7 +73,7 @@ impl Language {
             Language::TypeScript | Language::Tsx => is_external_typescript_name(name, source),
             Language::Python => is_external_python_name(name, source),
             Language::Rust => {
-                let Some(list) = name.parent().and_then(|item| item.parent()) else {
+                let Some(list) = name.parent().and_then(|parent| parent.parent()) else {
                     return false;
                 };
                 list.kind() == "declaration_list"
@@ -122,10 +122,10 @@ impl Language {
                 test || python_decorators(function, source).any(is_route_decorator)
             }
             Language::Rust => {
-                let Some(item) = name.parent().filter(|item| item.kind() == "function_item") else {
+                let Some(function) = name.parent().filter(|candidate| candidate.kind() == "function_item") else {
                     return false;
                 };
-                let mut sibling = item.prev_named_sibling();
+                let mut sibling = function.prev_named_sibling();
                 while let Some(node) = sibling {
                     match node.kind() {
                         "attribute_item" if is_test_attribute(&source[node.byte_range()]) => return true,
@@ -164,9 +164,13 @@ impl Language {
         }
         let parent = name.parent()?;
         let instance_attribute = parent.kind() == "attribute";
-        let defines_itself = matches!(parent.kind(), "function_definition" | "class_definition")
+        let is_definition_name = matches!(parent.kind(), "function_definition" | "class_definition")
             && parent.child_by_field_name("name") == Some(name);
-        let mut node = if defines_itself { parent.parent() } else { Some(parent) };
+        let mut node = if is_definition_name {
+            parent.parent()
+        } else {
+            Some(parent)
+        };
         while let Some(current) = node {
             let scope = if instance_attribute {
                 current.kind() == "class_definition"
@@ -569,7 +573,7 @@ fn is_external_python_name(name: Node, source: &str) -> bool {
             None => return false,
         }
     };
-    let decorated = |wanted: &str| {
+    let has_decorator = |wanted: &str| {
         python_decorators(function, source).any(|decorator| decorator.rsplit('.').next() == Some(wanted))
     };
     let is_function_name = function.child_by_field_name("name") == Some(name);
@@ -585,8 +589,8 @@ fn is_external_python_name(name: Node, source: &str) -> bool {
         .and_then(|block| block.parent())
         .is_some_and(|parent| parent.kind() == "class_definition");
     if is_function_name {
-        return decorated("override")
-            || decorated("overload")
+        return has_decorator("override")
+            || has_decorator("overload")
             || PYTHON_HOOK_FUNCTIONS.contains(&text)
             || text.starts_with("pytest_")
             || (in_class && PYTHON_PROTOCOL_METHODS.contains(&text));
@@ -598,7 +602,7 @@ fn is_external_python_name(name: Node, source: &str) -> bool {
     let special_method =
         function_name.is_some_and(|name| name.len() > 4 && name.starts_with("__") && name.ends_with("__"));
     let protocol = in_class && function_name.is_some_and(|name| PYTHON_PROTOCOL_METHODS.contains(&name));
-    decorated("overload") || (parameter && ((text == "other" && special_method) || protocol))
+    has_decorator("overload") || (parameter && ((text == "other" && special_method) || protocol))
 }
 
 /// 関数に付いたデコレーター。`@` と呼び出しの引数と注釈を除いた名前(`app.route`・`functools.cache`)
@@ -627,9 +631,9 @@ fn python_decorators<'a>(function: Node<'a>, source: &'a str) -> impl Iterator<I
 /// Web フレームワークの route に登録するデコレーター(Flask・FastAPI・Quart・Sanic の `@app.route`・`@router.get`)
 fn is_route_decorator(decorator: &str) -> bool {
     decorator.split_once('.').is_some_and(|_| {
-        let last = decorator.rsplit('.').next().unwrap_or(decorator);
+        let last_name = decorator.rsplit('.').next().unwrap_or(decorator);
         matches!(
-            last,
+            last_name,
             "route" | "get" | "post" | "put" | "patch" | "delete" | "head" | "options" | "websocket"
         )
     })
@@ -704,7 +708,7 @@ fn is_external_java_name(name: Node, source: &str) -> bool {
     if java_annotations(method, source).any(|annotation| annotation == "Override") {
         return true;
     }
-    let anonymous = method
+    let is_in_anonymous_class = method
         .parent()
         .filter(|body| body.kind() == "class_body")
         .and_then(|body| body.parent())
@@ -715,7 +719,7 @@ fn is_external_java_name(name: Node, source: &str) -> bool {
                 .split_whitespace()
                 .any(|word| word == "static")
         });
-    anonymous || entry
+    is_in_anonymous_class || entry
 }
 
 /// 宣言の修飾子(`public static`・注釈)の節点
@@ -874,10 +878,10 @@ fn is_python_statement(kind: &str) -> bool {
 /// 有効範囲の中で、同じ名前を最後に使う行。内側で同じ名前を宣言し直した所も使う所に数える
 fn last_used_row(name: Node, scope: Node, source: &str) -> usize {
     let text = &source[name.byte_range()];
-    let mut last = name.start_position().row;
+    let mut last_row = name.start_position().row;
     let mut nodes = vec![scope];
     while let Some(node) = nodes.pop() {
-        if node.end_position().row <= last {
+        if node.end_position().row <= last_row {
             continue;
         }
         let is_used = match node.kind() {
@@ -894,12 +898,12 @@ fn last_used_row(name: Node, scope: Node, source: &str) -> usize {
             _ => false,
         };
         if is_used {
-            last = node.end_position().row;
+            last_row = node.end_position().row;
         }
         let mut cursor = node.walk();
         nodes.extend(node.children(&mut cursor));
     }
-    last
+    last_row
 }
 
 /// 値の属性の名前(`order.a`)か、呼び出しの引数の名前(`load(a=1)`)か。変数を使う所ではない
@@ -916,19 +920,19 @@ fn is_member_name(node: Node) -> bool {
 }
 
 fn is_test_attribute(text: &str) -> bool {
-    let inner = text.trim().trim_start_matches("#[").trim_end_matches(']');
-    let path = inner.split(['(', '=', ' ']).next().unwrap_or_default();
-    let last = path.rsplit("::").next().unwrap_or_default();
-    last == "test" || last.starts_with("test_")
+    let attribute_body = text.trim().trim_start_matches("#[").trim_end_matches(']');
+    let path = attribute_body.split(['(', '=', ' ']).next().unwrap_or_default();
+    let last_name = path.rsplit("::").next().unwrap_or_default();
+    last_name == "test" || last_name.starts_with("test_")
 }
 
 fn inside_error(node: Node) -> bool {
-    let mut current = Some(node);
-    while let Some(node) = current {
+    let mut current_node = Some(node);
+    while let Some(node) = current_node {
         if node.is_error() || node.is_missing() {
             return true;
         }
-        current = node.parent();
+        current_node = node.parent();
     }
     false
 }
@@ -959,7 +963,7 @@ mod tests {
                 .map(|definition| (definition.name, definition.local_lines))
                 .collect::<Vec<_>>()
         };
-        let expect = |language, source, expected: &[(&str, Option<usize>)]| {
+        let assert_lines = |language, source, expected: &[(&str, Option<usize>)]| {
             let expected: Vec<_> = expected
                 .iter()
                 .map(|(name, lines)| (name.to_string(), *lines))
@@ -967,18 +971,18 @@ mod tests {
             assert_eq!(lines(language, source), expected, "{source}");
         };
         let rust = Language::Rust;
-        expect(
+        assert_lines(
             rust,
             "fn f(a: u8) {\n let b = a;\n g(|c| c + 1);\n for d in b {\n  g(d)\n }\n}",
             &[("f", None), ("a", None), ("b", Some(3)), ("c", Some(1)), ("d", Some(2))],
         );
         // 閉じ括弧の位置は数えない。書式の文字列の中の名前と、マクロの引数は数える
-        expect(
+        assert_lines(
             rust,
             "fn load() {\n let a = 1;\n\n println!(\"{a}\");\n let b = 1;\n\n\n assert!(b);\n\n}",
             &[("a", Some(3)), ("b", Some(4))],
         );
-        expect(
+        assert_lines(
             rust,
             "struct S { a: u8 }\nenum E { B }\nconst C: u8 = 1;\ntrait Load { fn load(d: u8); }",
             &[
@@ -990,16 +994,16 @@ mod tests {
                 ("d", None),
             ],
         );
-        expect(rust, "fn load() { if let a = g() { g(a) } }", &[("a", Some(1))]);
+        assert_lines(rust, "fn load() { if let a = g() { g(a) } }", &[("a", Some(1))]);
 
         let typescript = Language::TypeScript;
-        expect(
+        assert_lines(
             typescript,
             "const a = 1;\nlist.map((b) => b);\nlist.map(c => {\n const d = c;\n return { d };\n});",
             &[("a", None), ("b", Some(1)), ("c", Some(2)), ("d", Some(2))],
         );
         // 名前を付けた関数の引数と、型の中の名前は外から見える
-        expect(
+        assert_lines(
             typescript,
             "const load = (a: number) => a;\nfunction save(b: number) { type T = { c: number; d(e: number): void }; }",
             &[
@@ -1011,14 +1015,14 @@ mod tests {
                 ("e", None),
             ],
         );
-        expect(
+        assert_lines(
             typescript,
             "namespace Order { export const a = 1; }\ntry { load(); } catch (e) { save(e); }",
             &[("a", None), ("e", Some(1))],
         );
 
         let python = Language::Python;
-        expect(
+        assert_lines(
             python,
             "a = 1\nclass Order:\n    b = 1\n    def load(self, c):\n        if c:\n            d = c\n\n        self.e = d\n        return [f for f in c]\n",
             &[
@@ -1031,13 +1035,13 @@ mod tests {
             ],
         );
         // 属性の名前と、呼び出しの引数の名前は使う所に数えない
-        expect(
+        assert_lines(
             python,
             "def load():\n    a = 1\n    save(a)\n\n    order.a = save(a=1)\n    g(lambda v: v)\n",
             &[("a", Some(2)), ("v", Some(1))],
         );
 
-        expect(
+        assert_lines(
             Language::Java,
             "class Order {\n int a;\n void load(int b) {\n  int c = b;\n  list.forEach(d -> save(d));\n  for (int e : list) {\n   save(e);\n  }\n  try { save(c); } catch (Error f) { }\n }\n}\nrecord Item(int g) {}",
             &[

@@ -47,19 +47,19 @@ description = "品詞。part of speech の一部"
 
 [[terms]]
 word = "deny"
-pos = "verb"
+pos = ["verb", "noun"]
 description = "禁止。禁止語として報告する。禁止の層の名前"
 forms = ["denied"]
 
 [[terms]]
 word = "allow"
-pos = "verb"
+pos = ["verb", "noun"]
 description = "許可。許可する。許可層"
 forms = ["allowed"]
 
 [[terms]]
 word = "avoid"
-pos = "verb"
+pos = ["verb", "noun"]
 description = "避ける。避ける同義語として報告する"
 
 [[terms]]
@@ -84,7 +84,7 @@ description = "置換候補。報告に添える置換候補"
 
 [[terms]]
 word = "suggest"
-pos = "verb"
+pos = ["verb", "noun"]
 description = "置換候補。置換候補を示す。辞書 TOML のキー"
 
 [[terms]]
@@ -176,3 +176,23 @@ description = "SARIF。静的解析の結果の交換形式(Static Analysis Resu
 word = "check"
 pos = ["verb", "noun"]
 description = "検査。名前を辞書と照らし、報告の一覧を返すこと(`yogolint check`)。不正なら失敗する validate とは違う"
+
+[[terms]]
+word = "pos"
+pos = "noun"
+description = "品詞。part of speech の略で、辞書の項目名 pos と同じ。position(位置)ではない"
+
+[[terms]]
+word = "params"
+pos = "noun"
+description = "言語サーバーへの要求・通知の引数。LSP の仕様の項目名 params と同じ"
+
+[[terms]]
+word = "include"
+pos = ["verb", "noun"]
+description = "検査するファイルの指定。設定の項目名 include と同じ"
+
+[[terms]]
+word = "exclude"
+pos = ["verb", "noun"]
+description = "検査しないファイルの指定。設定の項目名 exclude と同じ"
