@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use crate::dict::{Dictionary, Position};
 use crate::extract::{Definition, Extraction, Extractor};
 use crate::split::{Word, decompose_compound, join_numbers, split_identifier, trim_identifier};
-use crate::{Config, Finding, Kind, Language, Location, Rule, Severity};
+use crate::{Config, Finding, Kind, Language, Layer, Location, Rule, Severity};
 
 /// 抑止コメント
 const DISABLE_NEXT_LINE: &str = "yogolint-disable-next-line";
@@ -369,9 +369,18 @@ impl Linter {
             }
         }
 
-        // 2. 避ける同義語。動詞の同義語は、動詞の置き場所(関数の先頭語)でだけ検査する
+        // 2. 避ける同義語。動詞の同義語は、動詞の置き場所(関数の先頭語)でだけ検査する。
+        // ドメイン辞書に登録した語は、標準辞書の避ける同義語に当たっても許す
+        let in_domain = candidates.iter().any(|candidate| {
+            self.dictionary
+                .allowed
+                .get(candidate)
+                .is_some_and(|allowed| allowed.layer == Layer::Domain)
+        });
         for candidate in lookups {
-            if let Some(avoid) = self.dictionary.avoid.get(candidate) {
+            if let Some(avoid) = self.dictionary.avoid.get(candidate)
+                && !(in_domain && avoid.layer != Layer::Domain)
+            {
                 let verb_like = avoid.canonical_pos.iter().any(|pos| pos == "verb" || pos == "prefix");
                 if !verb_like || (kind == Kind::Function && position.first) {
                     return Verdict::Report {
@@ -825,6 +834,35 @@ forms = ["orders"]
         assert_eq!(check("fn get_order(order_id: u64) -> u64 { order_id }"), vec![]);
         assert_eq!(check("fn is_empty() -> bool { true }"), vec![]);
         assert_eq!(check("const MAX_RETRY_COUNT: u32 = 3;"), vec![]);
+    }
+
+    #[test]
+    fn domain_terms_override_builtin_avoided_words() {
+        let words = |terms: &str| {
+            let domain = DictFile::parse("domain", &format!("version = 1\nlayer = \"domain\"\n{terms}")).unwrap();
+            let config = Config::default();
+            let dictionary = Dictionary::load(&config.builtin_dictionaries.clone(), Some(&domain)).unwrap();
+            Linter::new(config, dictionary)
+                .check_source(
+                    Language::Rust,
+                    "fn check_order(dir: u8, manager: u8) {}\nstruct OrderManager;",
+                )
+                .unwrap()
+                .into_iter()
+                .map(|finding| finding.word)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(words(""), ["check", "dir", "manager"]);
+        let check = "[[terms]]\nword = \"check\"\npos = \"verb\"\n";
+        assert_eq!(words(check), ["dir", "manager"]);
+        // ドメイン辞書に自分で書いた避ける同義語は、登録した語でも報告する
+        let inspect = "[[terms]]\nword = \"inspect\"\npos = \"verb\"\navoid = [\"check\"]\n";
+        assert_eq!(words(&format!("{check}{inspect}")), ["check", "dir", "manager"]);
+        // 禁止語は、登録しても報告する
+        assert_eq!(
+            words("[[terms]]\nword = \"manager\"\npos = \"noun\"\n"),
+            ["check", "dir", "manager"]
+        );
     }
 
     #[test]

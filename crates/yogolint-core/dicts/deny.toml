@@ -71,7 +71,7 @@ severity = "info"
 word = "common"
 reason = "雑多な共有物の置き場になる"
 suggest = "機能名"
-avoid = ["shared", "general"]
+avoid = ["shared"]
 severity = "warning"
 
 [[deny]]

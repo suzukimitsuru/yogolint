@@ -23,6 +23,8 @@
 - `yogolint dicts export` は、標準辞書を参照用の読み取り専用のファイルとして `.yogolint/dicts/general/` に書き出すようにした。yogolint はこのファイルを読み込まない。ファイル名は層の名前にした(`general-verbs.toml` → `verbs.toml`、`general-nouns.toml` → `nouns.toml`)。引数 `--out`・`--force` をやめた
 - ドメイン辞書に標準辞書と同じ禁止語(`[[deny]]`)を書けば、ドメイン辞書の項目を使うようにした。前は標準辞書の項目が使われていた
 - 辞書のファイルが空なら、空であることを示すようにした
+- ドメイン辞書に登録した語を、標準辞書の避ける同義語として報告しないようにした。前は、`check` を登録しても「check → validate を使う」と報告していた。禁止語と、ドメイン辞書に自分で書いた `avoid` は、今までどおり報告する
+- 標準辞書を直した。general を禁止語 common の異表記から外し(`general_path` のような「一般の」の意味で使う)、tech 層に crlf、nouns 層に diagnostic を足した
 
 - 標準辞書に、製品名・規格名と版が一続きの語(junit3・ipv6・http2・html5・iso8601・JWT の署名方式 hs256 など)と、他の言語の固定長の数値型(int64・uint8・float32 など)を足した。これらを含む名前(`junit3`・`isIPv4`)を連番として報告しない。`html2`・`json2` のような連番は今までどおり報告する
 - 辞書に `[numbers]` の表を加え、後ろの数字が版(`version`)・課題番号(`issue`)になる語を書けるようにした。語とすぐ後ろの数字の組(`JAVA_9`・`ResponseV2`・`testLang100`)は、連番・短い語として報告せず、名詞として判定する。標準辞書には版の語(java・py・python・since・v)を載せた。`v` は前に別の語があるときだけ版とみなす(`v2` だけの名前は連番)。課題の接頭辞はプロジェクトのドメイン辞書に書く
