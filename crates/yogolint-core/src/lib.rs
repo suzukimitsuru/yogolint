@@ -188,6 +188,17 @@ pub struct Finding {
     pub suggestions: Vec<String>,
 }
 
+/// ソース上の位置。行・列は 1 始まり、列は文字(Unicode スカラー値)単位。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Location {
+    pub line: usize,
+    pub column: usize,
+    /// 範囲の終わりの次の列。範囲は1行に収まる
+    pub end_column: usize,
+    pub start_byte: usize,
+    pub end_byte: usize,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -199,15 +210,4 @@ mod tests {
             assert_eq!(serialized, format!("\"{}\"", rule.as_str()));
         }
     }
-}
-
-/// ソース上の位置。行・列は 1 始まり、列は文字(Unicode スカラー値)単位。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct Location {
-    pub line: usize,
-    pub column: usize,
-    /// 範囲の終わりの次の列。範囲は1行に収まる
-    pub end_column: usize,
-    pub start_byte: usize,
-    pub end_byte: usize,
 }
