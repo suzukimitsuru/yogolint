@@ -352,6 +352,45 @@ fn uses_root_in_parent_directories() {
 }
 
 #[test]
+fn follows_added_and_removed_folders() {
+    let first = project(&[("src/lib.rs", "")]);
+    let second = project(&[
+        (
+            ".yogolint/dicts/domain.toml",
+            "version = 1\nlayer = \"domain\"\n[[terms]]\nword = \"kingaku\"\npos = \"noun\"\n",
+        ),
+        ("src/lib.rs", ""),
+    ]);
+    let file_uri = uri(&second.path().join("src/lib.rs"));
+    let folder = json!({ "uri": uri(second.path()), "name": "second" });
+    let mut client = Client::start(first.path());
+    client.open(&file_uri, "fn load(kingaku: u32, shukka: u32) {}\n");
+    // ワークスペースの外の文書は検査しない
+    assert!(client.diagnostics(&file_uri).is_empty());
+
+    client.notify(
+        "workspace/didChangeWorkspaceFolders",
+        json!({ "event": { "added": [folder], "removed": [] } }),
+    );
+    // 監視を頼み直し、前の監視を取り消す
+    let registration = client.wait(|message| message["method"] == "client/registerCapability");
+    let id = registration["params"]["registrations"][0]["id"].clone();
+    let removal = client.wait(|message| message["method"] == "client/unregisterCapability");
+    assert_ne!(removal["params"]["unregisterations"][0]["id"], id);
+    // 加えたフォルダの辞書で検査する
+    let diagnostics = client.diagnostics(&file_uri);
+    assert_eq!(diagnostics.len(), 1);
+    assert!(diagnostics[0]["message"].as_str().unwrap().contains("shukka"));
+
+    client.notify(
+        "workspace/didChangeWorkspaceFolders",
+        json!({ "event": { "added": [], "removed": [folder] } }),
+    );
+    assert!(client.diagnostics(&file_uri).is_empty());
+    client.shut_down();
+}
+
+#[test]
 fn reports_invalid_config_and_keeps_running() {
     let directory = project(&[
         ("yogolint.toml", "unknown-key = 1\n"),

@@ -35,6 +35,9 @@ pub struct Config {
     pub allow_compound_words: bool,
     pub min_word_length: usize,
     pub allow_single_letter: Vec<String>,
+    /// 1文字の名前を許す範囲。クロージャの引数とローカル変数を、宣言した行から最後に使う行までが
+    /// この行数以内なら報告しない。0 なら全て報告する
+    pub short_name_max_lines: usize,
     pub ignore_words: Vec<String>,
 }
 
@@ -57,6 +60,7 @@ impl Default for Config {
             allow_compound_words: false,
             min_word_length: 2,
             allow_single_letter: ["i", "j", "k", "n", "x", "y"].map(String::from).to_vec(),
+            short_name_max_lines: 3,
             ignore_words: vec![],
         }
     }

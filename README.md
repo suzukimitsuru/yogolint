@@ -74,6 +74,7 @@ cargo install --path crates/yogolint-cli   # このリポジトリから
 ```sh
 yogolint check [paths]            # 検査する(--format text|json|sarif、--max-warnings N、--diff origin/main)
 yogolint baseline                 # 今ある報告を .yogolint/baseline.json に記録し、以後の check で除く(下の「既存のコードに導入する」)
+yogolint baseline --prune         # 直した分だけを記録から除く。新しい報告は加えない
 yogolint words [paths]            # 未知語を出現回数の多い順に一覧する(--format toml でドメイン辞書の下書き)
 yogolint dicts export             # 標準辞書を参照用に .yogolint/dicts/general/ に書き出す(--layer。下の「標準辞書を見る・変える」)
 yogolint lsp                      # 言語サーバーとして動く(エディタが起動する)
@@ -109,8 +110,8 @@ src/order.ts:4:12  warning  StockMgr  mgr: 禁止語 manager の異表記。「�
 
 - `.yogolint/baseline.json` はリポジトリにコミットし、手元と CI で同じものを使う。手で編集しない
 - 記録は「ファイル・識別子・規則・語」の組と件数なので、行がずれても外れない。ファイルや識別子の名前を変えると、新しい報告として出る
-- 記録した名前を直したら、`yogolint baseline` で記録し直してコミットする。直した分が残っていれば、`check` が知らせる
-- 記録し直すと、その時点の報告を全て記録する。新しい違反まで記録しないよう、先に直しておく
+- 記録した名前を直したら、`yogolint baseline --prune` で直した分だけを記録から除き、コミットする。直した分が残っていれば、`check` が知らせる
+- `--prune` を付けない `yogolint baseline` は、その時点の報告を全て記録し直す。新しい違反まで記録してしまうので、初めて導入するときだけ使う
 - 使うのをやめるなら、`.yogolint/baseline.json` を消す
 
 ### GitHub のコードスキャンに載せる
@@ -155,7 +156,7 @@ vim.lsp.enable("yogolint")
 | `avoided-word` | 避ける同義語・展開すべき略語(retrieve → get、cnt → count) | 辞書の項目ごと |
 | `unknown-word` | 未知語 | warning |
 | `compound-word` | 連結語(savefile → save_file) | warning |
-| `short-word` | `min-word-length` 未満の語 | warning |
+| `short-word` | `min-word-length` 未満の語。1文字の名前は、使う範囲が狭ければ報告しない(下の `short-name-max-lines`) | warning |
 | `function-first-word-part-of-speech` | 関数名の先頭語の品詞 | warning |
 | `type-last-word-part-of-speech` | 型名の末尾語の品詞 | info |
 | `value-last-word-part-of-speech` | 値の名前の末尾語の品詞 | info |
@@ -176,7 +177,8 @@ kinds = ["function", "type", "value", "constant"]
 builtin-dictionaries = ["verbs", "nouns", "abbrev", "deny", "english", "tech"]   # 埋め込み辞書のうち使う層
 allow-compound-words = false
 min-word-length = 2
-allow-single-letter = ["i", "j", "k", "n", "x", "y"]
+allow-single-letter = ["i", "j", "k", "n", "x", "y"]          # どこで使っても許す1文字
+short-name-max-lines = 3                                      # クロージャの引数とローカル変数は、宣言した行から最後に使う行までがこの行数以内なら1文字を許す。0 なら許さない
 ignore-words = []
 
 # 規則ごとの設定。重大度(error / warning / info / none)だけなら1行で書く。none で報告しない。

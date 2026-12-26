@@ -25,14 +25,33 @@ async function main(): Promise<void> {
   fs.writeFileSync(path.join(workspace, "src", "Order.java"), "class Order {\n  String name() { return \"\"; }\n  int orderMgr;\n}\n");
   fs.writeFileSync(path.join(workspace, "src", "order.py"), '@app.route("/")\ndef order_page():\n    order_mgr = 1\n    return order_mgr\n');
   fs.writeFileSync(path.join(workspace, ".vscode", "settings.json"), JSON.stringify({ "yogolint.path": server }));
-  try {
-    await runTests({
+  // フォルダを加えるテストは、複数のフォルダを持てるワークスペース(.code-workspace)で行う。
+  // フォルダ1つだけを開いた VS Code にフォルダを加えると、拡張が起動し直され、テストが途切れる
+  const folders = fs.mkdtempSync(path.join(os.tmpdir(), "yogolint-vscode-folders-"));
+  for (const name of ["first", "second"]) {
+    fs.mkdirSync(path.join(folders, name, "src"), { recursive: true });
+    fs.writeFileSync(path.join(folders, name, "src", "lib.rs"), "struct OrderMgr;\nstruct ShukkaDate;\n");
+  }
+  fs.mkdirSync(path.join(folders, "second", ".yogolint", "dicts"), { recursive: true });
+  fs.writeFileSync(
+    path.join(folders, "second", ".yogolint", "dicts", "domain.toml"),
+    'version = 1\nlayer = "domain"\n\n[[terms]]\nword = "shukka"\npos = "noun"\ndescription = "出荷"\n',
+  );
+  const workspaceFile = path.join(folders, "test.code-workspace");
+  fs.writeFileSync(workspaceFile, JSON.stringify({ folders: [{ path: "first" }], settings: { "yogolint.path": server } }));
+  const launch = (target: string, testFile: string) =>
+    runTests({
       extensionDevelopmentPath,
       extensionTestsPath: path.resolve(__dirname, "suite"),
-      launchArgs: [workspace, "--disable-extensions", "--disable-workspace-trust"],
+      extensionTestsEnv: { YOGOLINT_TEST_FILE: testFile },
+      launchArgs: [target, "--disable-extensions", "--disable-workspace-trust"],
     });
+  try {
+    await launch(workspace, "diagnostics.test.js");
+    await launch(workspaceFile, "folders.test.js");
   } finally {
     fs.rmSync(workspace, { recursive: true, force: true });
+    fs.rmSync(folders, { recursive: true, force: true });
   }
 }
 

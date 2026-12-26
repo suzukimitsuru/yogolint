@@ -179,6 +179,13 @@ impl Linter {
         if trimmed.is_empty() || self.is_ignored(&trimmed) {
             return vec![];
         }
+        // 使う所が宣言の近くに全て見えていれば、1文字の名前でも意味を取り違えにくい
+        let used_nearby = definition
+            .local_lines
+            .is_some_and(|lines| lines <= self.config.short_name_max_lines);
+        if used_nearby && trimmed.len() < self.config.min_word_length {
+            return vec![];
+        }
 
         let words = self.split(identifier);
         // 禁止パターンは識別子全体に照合する。数字が全て辞書の語(rgb8・u64 など)か、版・課題番号
@@ -1075,7 +1082,7 @@ forms = ["orders"]
         );
         assert_eq!(check("fn load() { let i = 0; }"), vec![]);
         assert_eq!(
-            check("fn load() { let q = 0; }"),
+            check("fn load(q: u8) {}"),
             vec![("q".into(), Rule::ShortWord, Severity::Warning)]
         );
     }
@@ -1242,6 +1249,40 @@ allow = ["noun"]
                 .check_source(Language::Rust, "fn load(a: u8) {}")
                 .unwrap()
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn short_names_used_nearby_are_allowed() {
+        let short_words = |max_lines: usize, language: Language, source: &str| {
+            let config = Config {
+                short_name_max_lines: max_lines,
+                ..Config::default()
+            };
+            linter(config)
+                .check_source(language, source)
+                .unwrap()
+                .into_iter()
+                .filter(|finding| finding.rule == Rule::ShortWord)
+                .map(|finding| (finding.identifier, finding.location.line))
+                .collect::<Vec<_>>()
+        };
+        let source =
+            "fn load(a: u8) {\n    let b = 1;\n\n    use_value(b);\n    let c = 1;\n\n\n    use_value(c);\n}\n";
+        // b は3行、c は4行。関数の引数 a は呼び出す側にも見えるので、範囲に関係なく報告する
+        assert_eq!(
+            short_words(3, Language::Rust, source),
+            [("a".into(), 1), ("c".into(), 5)]
+        );
+        assert_eq!(short_words(4, Language::Rust, source), [("a".into(), 1)]);
+        assert_eq!(
+            short_words(0, Language::Rust, source),
+            [("a".into(), 1), ("b".into(), 2), ("c".into(), 5)]
+        );
+        // 複数の語の中の1文字は、範囲が狭くても報告する
+        assert_eq!(
+            short_words(3, Language::Rust, "fn load() { let value_b = 1; }"),
+            [("value_b".into(), 1)]
         );
     }
 
