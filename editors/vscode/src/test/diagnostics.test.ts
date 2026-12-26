@@ -83,6 +83,19 @@ suite("yogolint", () => {
     assert.deepStrictEqual([start.line, start.character, end.line, end.character], [2, 11, 2, 14]);
   });
 
+  test("ドメイン辞書を作り、消すと、検査し直す", async () => {
+    const view = vscode.Uri.joinPath(folder(), "src", "view.tsx");
+    await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(view));
+    await waitFor(view, (found) => found.length === 1);
+    const dictionary = vscode.Uri.joinPath(folder(), ".yogolint", "dicts", "domain.toml");
+    const text = 'version = 1\nlayer = "domain"\n\n[[terms]]\nword = "mgr"\npos = "noun"\ndescription = "試験"\n';
+    await vscode.workspace.fs.writeFile(dictionary, new TextEncoder().encode(text));
+    // 標準辞書の禁止語 manager の異表記 mgr は型名だけの禁止なので、値の mgr は登録すれば報告しない
+    await waitFor(view, (found) => found.length === 0);
+    await vscode.workspace.fs.delete(dictionary);
+    await waitFor(view, (found) => found.length === 1);
+  });
+
   test("無効にすると報告を消し、有効に戻すと検査し直す", async () => {
     await addOrderMgr();
     await waitFor(source(), (found) => found.length > 0);

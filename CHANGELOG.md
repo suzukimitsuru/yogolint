@@ -1,8 +1,28 @@
 # 変更履歴
 
-版の付け方は [Semantic Versioning](https://semver.org/lang/ja/) に従う。0.x の間は、設定・辞書の書き方や規則名が版ごとに変わりうる。
+版の付け方は [Semantic Versioning](https://semver.org/lang/ja/) に従う。1.0.0 から何を変えないかは、[README.md の「版と互換」](README.md#版と互換)にある。0.x の間は、設定・辞書の書き方や規則名が版ごとに変わりうる。
 
 ## 未公開
+
+設定・辞書・ベースラインの互換を壊す変更がある。**CLI と VSCode 拡張は、同時に 0.8.0 に上げる。** 0.7.0 は新しい置き場所を知らないので、エラーを出さずに、ドメイン辞書とベースライン無しで検査してしまう。
+
+前の版からの移し方(古い書き方が残っていれば、直し方を示して終了コード 2 で止まる):
+
+| 0.7.0 まで | 0.8.0 から |
+| --- | --- |
+| 設定の `dictionaries` に書いたドメイン辞書 | `.yogolint/dicts/domain.toml` に移し、`dictionaries` の行を消す。ファイルが分かれていれば1つにまとめる |
+| 設定の `dictionaries` に書いた標準辞書の層(deny など) | 変えた項目だけを `.yogolint/dicts/domain.toml` に写す |
+| `.yogolint-baseline.json`、設定の `baseline` | `.yogolint/baseline.json` に移し、`baseline` の行を消す |
+| 設定の `ignore-paths` | 同じ働きの `exclude` に書く |
+| 辞書の `[[terms]]` の `ja`・`definition` | `description` の1つにまとめる |
+| 辞書の `[[deny]]` の `pos` | 消す(使っていなかった) |
+
+- ドメイン辞書とベースラインの置き場所を固定した。設定の `dictionaries`・`baseline` をやめた
+- `yogolint.toml` か `.yogolint/` を、親のディレクトリをたどって探すようにした。下位のディレクトリで実行しても、リポジトリの設定と辞書を使う。前は、設定が無いものとして既定値で検査していた。言語サーバーも同じ
+- 標準辞書を層ごと差し替える機能をやめた。検査には、いつも埋め込みの標準辞書を使う
+- `yogolint dicts export` は、標準辞書を参照用の読み取り専用のファイルとして `.yogolint/dicts/general/` に書き出すようにした。yogolint はこのファイルを読み込まない。ファイル名は層の名前にした(`general-verbs.toml` → `verbs.toml`、`general-nouns.toml` → `nouns.toml`)。引数 `--out`・`--force` をやめた
+- ドメイン辞書に標準辞書と同じ禁止語(`[[deny]]`)を書けば、ドメイン辞書の項目を使うようにした。前は標準辞書の項目が使われていた
+- 辞書のファイルが空なら、空であることを示すようにした
 
 - 標準辞書に、製品名・規格名と版が一続きの語(junit3・ipv6・http2・html5・iso8601・JWT の署名方式 hs256 など)と、他の言語の固定長の数値型(int64・uint8・float32 など)を足した。これらを含む名前(`junit3`・`isIPv4`)を連番として報告しない。`html2`・`json2` のような連番は今までどおり報告する
 - 辞書に `[numbers]` の表を加え、後ろの数字が版(`version`)・課題番号(`issue`)になる語を書けるようにした。語とすぐ後ろの数字の組(`JAVA_9`・`ResponseV2`・`testLang100`)は、連番・短い語として報告せず、名詞として判定する。標準辞書には版の語(java・py・python・since・v)を載せた。`v` は前に別の語があるときだけ版とみなす(`v2` だけの名前は連番)。課題の接頭辞はプロジェクトのドメイン辞書に書く

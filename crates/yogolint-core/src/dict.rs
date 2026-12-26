@@ -50,12 +50,12 @@ impl Layer {
         Layer::ALL.into_iter().find(|layer| layer.as_str() == text)
     }
 
-    /// 書き出すときの既定のファイル名
+    /// 書き出すときのファイル名(層の名前)
     pub fn file_name(self) -> &'static str {
         match self {
             Layer::Domain => "domain.toml",
-            Layer::Verbs => "general-verbs.toml",
-            Layer::Nouns => "general-nouns.toml",
+            Layer::Verbs => "verbs.toml",
+            Layer::Nouns => "nouns.toml",
             Layer::Abbrev => "abbrev.toml",
             Layer::Deny => "deny.toml",
             Layer::English => "english.toml",
@@ -76,8 +76,8 @@ impl Layer {
 
 /// バイナリに埋め込んだ標準辞書(domain 層は持たない)。
 pub const BUILTIN: [(Layer, &str); 6] = [
-    (Layer::Verbs, include_str!("../dicts/general-verbs.toml")),
-    (Layer::Nouns, include_str!("../dicts/general-nouns.toml")),
+    (Layer::Verbs, include_str!("../dicts/verbs.toml")),
+    (Layer::Nouns, include_str!("../dicts/nouns.toml")),
     (Layer::Abbrev, include_str!("../dicts/abbrev.toml")),
     (Layer::Deny, include_str!("../dicts/deny.toml")),
     (Layer::English, include_str!("../dicts/english.toml")),
@@ -123,8 +123,8 @@ pub struct Term {
     pub word: String,
     #[serde(default)]
     pub pos: PartOfSpeech,
-    pub definition: Option<String>,
-    pub ja: Option<String>,
+    /// 訳語や説明。辞書を読む人のためのもので、検査には使わない
+    pub description: Option<String>,
     #[serde(default)]
     pub pair: Vec<String>,
     #[serde(default)]
@@ -139,8 +139,6 @@ pub struct Term {
 #[serde(deny_unknown_fields)]
 pub struct DenyEntry {
     pub word: String,
-    #[serde(default)]
-    pub pos: PartOfSpeech,
     pub reason: Option<String>,
     pub suggest: Option<String>,
     #[serde(default)]
@@ -221,9 +219,15 @@ impl std::error::Error for DictError {}
 
 impl DictFile {
     pub fn parse(source_name: &str, text: &str) -> Result<DictFile, DictError> {
+        if text.trim().is_empty() {
+            return Err(DictError {
+                source_name: source_name.to_string(),
+                message: "辞書が空。`yogolint words --format toml` の出力は、この辞書ではなく別のファイルに書き出し、確かめた項目をこの辞書に写す".to_string(),
+            });
+        }
         let file: DictFile = toml::from_str(text).map_err(|error| DictError {
             source_name: source_name.to_string(),
-            message: error.to_string(),
+            message: removed_key_message(text).unwrap_or_else(|| error.to_string()),
         })?;
         if file.version != 1 {
             return Err(DictError {
@@ -243,6 +247,24 @@ impl DictFile {
         }
         Ok(file)
     }
+}
+
+/// 0.8.0 でやめた項目が残っていれば、直し方
+fn removed_key_message(text: &str) -> Option<String> {
+    let table: toml::Table = toml::from_str(text).ok()?;
+    let has_key = |list: &str, key: &str| {
+        table
+            .get(list)
+            .and_then(toml::Value::as_array)
+            .is_some_and(|entries| entries.iter().any(|entry| entry.get(key).is_some()))
+    };
+    if has_key("terms", "ja") || has_key("terms", "definition") {
+        return Some(
+            "[[terms]] の `ja` と `definition` は、0.8.0 で `description` の1つになった。`description` にまとめる"
+                .to_string(),
+        );
+    }
+    has_key("deny", "pos").then(|| "[[deny]] の `pos` は、使っていないので 0.8.0 でやめた。行を消す".to_string())
 }
 
 /// 許可された語
@@ -275,6 +297,7 @@ pub struct DeniedWord {
     pub severity: Severity,
     /// 文脈で意味が変わる禁止語か
     pub context_word: bool,
+    pub layer: Layer,
 }
 
 #[derive(Debug, Clone)]
@@ -300,22 +323,21 @@ pub struct Dictionary {
 }
 
 impl Dictionary {
-    /// 埋め込み辞書の `builtin` 層と、利用者の辞書ファイルから索引を作る。
-    /// 利用者の辞書に同じ層があれば、その層の埋め込み辞書は使わない。
-    pub fn load(builtin: &[Layer], user_files: &[DictFile]) -> Result<Dictionary, DictError> {
+    /// 埋め込み辞書の `builtin` 層と、利用者のドメイン辞書から索引を作る。
+    pub fn load(builtin: &[Layer], domain: Option<&DictFile>) -> Result<Dictionary, DictError> {
         let mut files: Vec<DictFile> = Vec::new();
         for (layer, text) in BUILTIN {
-            if builtin.contains(&layer) && !user_files.iter().any(|file| file.layer == layer) {
+            if builtin.contains(&layer) {
                 files.push(DictFile::parse(&format!("builtin:{}", layer.as_str()), text)?);
             }
         }
-        files.extend(user_files.iter().cloned());
+        files.extend(domain.cloned());
         Dictionary::from_files(&files)
     }
 
     pub fn from_files(files: &[DictFile]) -> Result<Dictionary, DictError> {
         let mut dictionary = Dictionary::default();
-        // domain の品詞を先に入れ、他の層は品詞を足すだけにする。english 層は最後に、他の層に無い語だけを入れる
+        // domain の品詞・避ける同義語・禁止語を先に入れ、他の層は品詞を足すだけにする。english 層は最後に、他の層に無い語だけを入れる
         let mut ordered: Vec<&DictFile> = files.iter().collect();
         ordered.sort_by_key(|file| match file.layer {
             Layer::Domain => 0,
@@ -367,6 +389,15 @@ impl Dictionary {
             }
         }
         for entry in &file.deny {
+            // ドメイン辞書に同じ禁止語があれば、標準辞書の項目は異表記も含めて使わない
+            let is_overridden = |word: &str| {
+                self.denied
+                    .get(word)
+                    .is_some_and(|denied| denied.layer == Layer::Domain && file.layer != Layer::Domain)
+            };
+            if is_overridden(&entry.word.to_ascii_lowercase()) {
+                continue;
+            }
             let denied = DeniedWord {
                 word: entry.word.to_ascii_lowercase(),
                 reason: entry.reason.clone(),
@@ -375,6 +406,7 @@ impl Dictionary {
                 kinds: entry.kinds.clone(),
                 severity: entry.severity.unwrap_or(Severity::Warning),
                 context_word: entry.context_word,
+                layer: file.layer,
             };
             for alias in &entry.avoid {
                 self.denied
@@ -444,7 +476,7 @@ mod tests {
 
     #[test]
     fn builtin_dictionaries_parse() {
-        let dictionary = Dictionary::load(&Layer::ALL, &[]).unwrap();
+        let dictionary = Dictionary::load(&Layer::ALL, None).unwrap();
         assert!(dictionary.is_allowed("get"));
         assert!(dictionary.is_allowed("haystack"));
         assert_eq!(dictionary.avoid["retrieve"].canonical, "get");
@@ -453,15 +485,39 @@ mod tests {
     }
 
     #[test]
-    fn user_layer_replaces_builtin_layer() {
-        let verbs = DictFile::parse(
+    fn domain_deny_entry_overrides_builtin_entry() {
+        let domain = DictFile::parse(
             "test",
-            "version = 1\nlayer = \"verbs\"\n[[terms]]\nword = \"frobnicate\"\npos = \"verb\"\n",
+            "version = 1\nlayer = \"domain\"\n\
+             [[deny]]\nword = \"Manager\"\nreason = \"own\"\nseverity = \"error\"\n\
+             [[deny]]\nword = \"stock\"\navoid = [\"info\"]\n",
         )
         .unwrap();
-        let dictionary = Dictionary::load(&[Layer::Verbs], &[verbs]).unwrap();
-        assert!(dictionary.is_allowed("frobnicate"));
-        assert!(!dictionary.is_allowed("get"));
+        let dictionary = Dictionary::load(&Layer::ALL, Some(&domain)).unwrap();
+        let manager = &dictionary.denied["manager"];
+        assert_eq!(manager.reason.as_deref(), Some("own"));
+        assert_eq!(manager.severity, Severity::Error);
+        assert_eq!(manager.position, Position::Any);
+        // 標準辞書の項目の異表記も使わない
+        assert!(!dictionary.denied.contains_key("mgr"));
+        // ドメイン辞書の異表記も、標準辞書の禁止語より優先する
+        assert_eq!(dictionary.denied["info"].word, "stock");
+        // 他の標準の禁止語はそのまま
+        assert_eq!(dictionary.denied["util"].layer, Layer::Deny);
+    }
+
+    #[test]
+    fn removed_keys_show_how_to_fix() {
+        let error = |text: &str| {
+            DictFile::parse("test", &format!("version = 1\nlayer = \"domain\"\n{text}"))
+                .unwrap_err()
+                .message
+        };
+        assert!(error("[[terms]]\nword = \"a\"\nja = \"b\"\n").contains("`description`"));
+        assert!(error("[[terms]]\nword = \"a\"\ndefinition = \"b\"\n").contains("`description`"));
+        assert!(error("[[deny]]\nword = \"a\"\npos = \"noun\"\n").contains("`pos`"));
+        assert!(error("[[terms]]\nword = \"a\"\nunknown = 1\n").contains("unknown"));
+        assert!(DictFile::parse("test", "\n").unwrap_err().message.contains("空"));
     }
 
     #[test]
