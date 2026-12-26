@@ -101,17 +101,22 @@ pub fn message(finding: &Finding) -> String {
     message
 }
 
-/// 件数の要約を標準エラーに出す
-pub fn print_summary(summary: &Summary) {
+/// 件数の要約の文
+pub fn summary_text(summary: &Summary) -> String {
     let baselined = if summary.baselined > 0 {
         format!("(ベースラインに記録した {} 件を除く)", summary.baselined)
     } else {
         String::new()
     };
-    eprintln!(
+    format!(
         "{} ファイル: エラー {} 件、警告 {} 件、情報 {} 件{baselined}",
         summary.files, summary.errors, summary.warnings, summary.infos
-    );
+    )
+}
+
+/// 件数の要約を標準エラーに出す
+pub fn print_summary(summary: &Summary) {
+    eprintln!("{}", summary_text(summary));
     if summary.stale_baseline > 0 {
         eprintln!(
             "ベースラインに記録した {} 件は、もう報告されない。`yogolint baseline --prune` で除ける",

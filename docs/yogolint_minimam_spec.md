@@ -29,7 +29,7 @@ Nov 20, 2026 · @鈴木 充
 
 &#91;embedded content: termlint の処理の流れ · 5段 + 設定・辞書\]
 
-処理は上から下へ一方向に流れ、辞書が効くのは④照合だけである。辞書はTOMLを原本とし、cspell用の .txt はそこから生成する。
+処理は上から下へ一方向に流れ、辞書が効くのは④照合だけである。辞書はTOMLで書く。
 
 ## 定義名の抽出
 
@@ -93,7 +93,7 @@ cspellと同じく「区切り文字 → 大小文字の境界 → 数字」の�
 
 ## 辞書形式
 
-**TOMLを唯一の原本**とし、品詞・定義・対語・避ける同義語・重大度を持たせる。cspell互換の `.txt` はTOMLから生成し、エディタの綴り検査と同じ語彙を共有する。
+**TOMLを唯一の原本**とし、品詞・定義・対語・避ける同義語・重大度を持たせる。
 
 辞書は7層に分ける。
 
@@ -185,21 +185,8 @@ version = ["java", "py", "python", "since", "v"]   # 版(JAVA_9・PY36・Depreca
 issue = ["lang", "jira", "jdk"]                     # 課題番号(testLang100・testLANG_831・JDK8326627)
 ```
 
-生成されるcspell用 `.txt`(1行1語、先頭 `!` は禁止語):
+TOML から cspell 用の `.txt` を生成するコマンド `yogolint build-dict` は、まだ無い。将来の拡張とする(「## 正式版(1.0.0)までの計画」の C2)。
 
-```text
-# generated from dicts/*.toml — 手で編集しない
-get
-set
-order
-orders
-!retrieve
-!manager
-!mgr
-```
-
-- 生成は `yogolint build-dict` で行う。
-- 対語(pair)と品詞(pos)は.txtには出ず、yogolintだけが使う。
 - 同じ語が複数の層にあれば、denyが優先、次にdomainが優先する。同じ禁止語が domain 層と deny 層にあれば、domain 層の項目を使う。domain 層の `[[terms]]` に登録した語は、標準辞書の避ける同義語(`avoid`)に当たっても報告しない。domain 層の `avoid` に書いた語は報告する。
 
 ## 照合規則と重大度
@@ -285,7 +272,7 @@ orders
 
 ```toml
 # yogolint.toml(項目名は全て kebab-case)
-languages = ["rust"]
+languages = ["rust", "typescript", "python", "java"]
 include = ["src/**"]
 exclude = ["**/generated/**"]
 kinds = ["function", "type", "value", "constant"]
@@ -327,7 +314,6 @@ allow = ["noun", "preposition"]
 | --- | --- |
 | yogolint check \[paths\] | 検査する。`--format text/json/sarif`、`--max-warnings N`、`--diff <ref>` |
 | yogolint words \[paths\] | 未知語を出現回数の多い順に一覧する。ドメイン辞書づくりの起点。`--format toml` でドメイン辞書の下書きを出す(品詞は名詞と仮置き、説明は空) |
-| yogolint build-dict | TOML辞書からcspell用 .txt を生成する |
 | yogolint baseline | 現状の違反をベースラインに記録する。--prune なら、もう報告されない記録だけを除く |
 | yogolint lsp | 言語サーバーとして標準入出力で動く。エディタが起動する |
 | yogolint dicts export | 埋め込みの標準辞書を、参照用に .yogolint/dicts/general/ へ書き出す。--layer |
@@ -335,10 +321,11 @@ allow = ["noun", "preposition"]
 text出力の例:
 
 ```text
-src/order/service.ts:12:10  warning  getOrderInfo    info: 曖昧語。何の情報かを名前にする      [denied-word]
-src/order/service.ts:30:7   warning  retrieveOrders  retrieve → get を使う                    [avoided-word]
-src/order/model.ts:5:14     warning  OrderMgr        mgr: 禁止語 manager の略記               [denied-word]
-src/order/model.ts:9:3      warning  shukkaDate      shukka: 未知語                           [unknown-word]
+src/order/model.ts:1:12    warning  OrderMgr        mgr: 禁止語 manager の異表記。「管理するもの」以上の意味がなく、無関係な処理が集まる(候補: 責務を表す名詞(Repository, Pool, Registry))  [denied-word]
+src/order/model.ts:2:7     warning  shukkaDate      shukka: 未知語  [unknown-word]
+src/order/service.ts:1:18  warning  getOrderInfo    info: data と同じ雑音語(候補: 取り除く、または中身を表す語)  [denied-word]
+src/order/service.ts:2:10  warning  retrieveOrders  retrieve → get を使う  [avoided-word]
+2 ファイル: エラー 0 件、警告 4 件、情報 0 件
 ```
 
 - SARIFはGitHubのコードスキャン画面にそのまま載る。
@@ -346,7 +333,7 @@ src/order/model.ts:9:3      warning  shukkaDate      shukka: 未知語          
 
 ## VSCode連携(「問題」パネルへの報告)
 
-検査の中核を1つにして、CLIと言語サーバー(LSP)の2つの入口から呼ぶ。VSCode拡張は言語サーバーを起動するだけの薄いクライアントにする。
+検査の中核を1つにして、CLIと言語サーバー(LSP)の2つの入口から呼ぶ。VSCode拡張は言語サーバーを起動し、コマンドと画面だけを持つ薄いクライアントにする。検査・集計・記録は言語サーバーが行う。
 
 - 中核(core): 抽出・分割・正規化・照合を行い、`Finding`(ファイル、範囲、語、規則、重大度、メッセージ、置換候補)の列を返す。ファイル入出力を持たない。
 - CLI: ファイルを読み、core の結果を text・JSON・SARIF に整形する。
@@ -361,13 +348,13 @@ VSCodeのAPIを直接使わずLSPにするのは、同じサーバーをNeovim�
 | 重大度 error / warning / info | severity Error / Warning / Information(none は送らない) |
 | 規則(denied-word、unknown-word など。「照合規則と重大度」の各規則) | code |
 | — | source は常に yogolint |
-| 置換候補 | メッセージに表示。クイックフィックス(codeAction)は将来の拡張 |
+| 置換候補 | メッセージに表示。名前を変えるクイックフィックス(codeAction)は将来の拡張。未知語をドメイン辞書に加えるクイックフィックスはある(0.9.0 から。「B1〜B5」の節) |
 
 再検査の契機:
 
-- 文書が変わるたび(didChange、300ms程度まとめて)、その文書だけを再検査する。tree-sitterの増分構文解析が使える。
+- 文書が変わるたび(didChange、300ms程度まとめて)、その文書だけを再検査する。
 - `yogolint.toml` と辞書TOMLの変更を監視し、変わったら開いている全文書を再検査する。
-- ワークスペース全体の検査はCLIに任せ、言語サーバーは開いている文書だけを扱う。
+- 言語サーバーは、ふだんは開いている文書だけを扱う。開いていないファイルは、コマンドで頼まれたときに検査する(0.9.0 から。「B1〜B5」の節)。
 - ベースラインに記録済みの違反は、エディタでは情報として表示する(CIでは報告しない)。
 
 ## 実装言語の比較
@@ -390,9 +377,9 @@ Rustでの構成:
 ```text
 yogolint/
   crates/yogolint-core   抽出・分割・正規化・照合(入出力なし)
-  crates/yogolint-cli    check / words / build-dict / baseline / lsp を持つ単一バイナリ
+  crates/yogolint-cli    check / words / baseline / dicts / lsp を持つ単一バイナリ
+  crates/yogolint-core/queries/<言語>/names.scm
   editors/vscode         TypeScript の薄いクライアント(vscode-languageclient)
-  queries/<言語>/names.scm
 ```
 
 参考: Node.jsでの構成(不採用):
@@ -961,7 +948,7 @@ create と new、init と initialize はどちらを正にするか組織ごと�
 
 2026年12月3日に作った(0.4.0)。`editors/vscode` に置く。
 
-- `vscode-languageclient` で `yogolint lsp` を起動するだけの薄いクライアント。対象の文書は `file` の Rust・TypeScript・TypeScript React(言語を足したら `documentSelector` と `activationEvents` にも足す)。それらの文書を開くか、ワークスペースに `yogolint.toml` があれば動く
+- `vscode-languageclient` で `yogolint lsp` を起動する薄いクライアント(0.9.0 から、コマンドも持つ。「B1〜B5」の節)。対象の文書は `file` の Rust・TypeScript・TypeScript React(言語を足したら `documentSelector` と `activationEvents` にも足す)。それらの文書を開くか、ワークスペースに `yogolint.toml` があれば動く
 - 設定は `yogolint.enable`(既定 true)と `yogolint.path`(既定は空)の2つだけ。変えたら言語サーバーを起動し直す。実行ファイルは、`yogolint.path`、拡張に同梱の `server/yogolint`、PATH の `yogolint` の順に探す
 - 拡張は esbuild で `dist/extension.js` の1ファイルにまとめ、VSIX には `node_modules` を入れない
 - アイコンは、名前そのもの(ローマ字の yōgo。本ツールが検出する悪い命名の例)に、エディタの警告の波線を引いた絵(2026年12月3日に決定)。元は `images/icon.svg` で、字は Menlo Bold を輪郭にしてフォントに依らない。Marketplace は SVG のアイコンを受け付けないので、256px の `images/icon.png` に書き出して使う
@@ -1563,6 +1550,44 @@ VSIX には実行ファイルを同梱しているので、拡張だけを入れ
 - 「## VSCode連携(「問題」パネルへの報告)」の節の「ワークスペース全体の検査はCLIに任せ、言語サーバーは開いている文書だけを扱う」という決定を改めることになる。常に全体を検査すると大きなリポジトリで重いので、コマンドを実行したときだけにする。
 - 規則の一覧を見せる機能は加えない(2026年12月22日に却下)。
 
+B1 は 2026年12月26日に作った。
+
+- 言語サーバーは `textDocument/codeAction` に、未知語1つにつき品詞の数だけ(名詞・動詞・形容詞)クイックフィックスを返す。項目の文と辞書の場所を、クライアントのコマンド `yogolint.addTerm` の引数に入れる
+- 書き込み・保存・カーソルの移動は拡張が行う(`editors/vscode/src/dictionary.ts`)。言語サーバーがファイルに直接書くと、エディタで編集中の辞書と食い違うため。保存していない変更があれば、その末尾に加えて一緒に保存する
+- コマンドを持つクライアントだけに出す。`initialize` の `initializationOptions.addTermCommand` が true でなければ、`codeActionProvider` を宣言しない
+- 辞書の場所は、エディタが使うパスで返す。シンボリックリンクをたどった後のパスを返すと、エディタが同じ辞書を別の文書として開く
+- 辞書を保存したら、拡張からも言語サーバーに知らせる。Linux の VS Code は、`.yogolint/` フォルダと辞書を続けて作ると検知しないことがあるため(suzukimitsuru/yogolint#39)。監視の通知と重なるので、読み直しは 100ms まとめる
+- 対象は `unknown-word` だけ。`compound-word` には出さない
+
+B2 は 2026年12月26日に作った。
+
+- 拡張のコマンド `yogolint.checkWorkspace`(「yogolint: ワークスペースを検査」)が、言語サーバーに要求 `yogolint/checkWorkspace` を送る。言語サーバーは設定・辞書とファイルを読み直して検査し、件数の要約(CLI の `check` と同じ文)を返す
+- 開いている文書は、保存前の内容で検査して数える。閉じた文書は、保存してある内容の報告に替える
+- 一度頼まれたら、設定・辞書・ベースラインが変わるたびに全てのファイルを検査し直す。辞書に加えた語の報告が、開いていないファイルに残らないようにするため。型名を集めるために全てのファイルを読み直しているので、増える時間は少ない
+- 開いていないファイルの変更は監視しない。もう一度コマンドを実行すれば読み直し、消したファイルの報告も消す
+- フォルダが重なっていれば、最も深いフォルダの設定で検査する(開いた文書と同じ)
+- 検査の間は、他の要求に答えない(同期型のため)。typeorm(3,625 ファイル、報告 9,032 件)で約3秒、CLI の `check` とほぼ同じ
+- ベースラインの照合で、報告1件ごとにファイルの実際のパスを問い合わせていたのを、ファイルごとに1回にした。typeorm の全報告を記録したとき、ワークスペースの検査は 10.9 秒から 3.6 秒、CLI の `check` は 5.1 秒から 2.9 秒になった
+
+B3 は 2026年12月26日に作った。
+
+- 拡張のコマンド `yogolint.listUnknownWords`(「yogolint: 未知語を一覧して辞書に加える」)が、言語サーバーに要求 `yogolint/unknownWords` を送る。言語サーバーは設定・辞書とファイルを読み直し、未知語を出現回数の多い順に返す。「問題」パネルの報告は変えない
+- 拡張は一覧(クイックピック)を出し、語と品詞を選ぶと、B1 と同じ `yogolint.addTerm` の処理で辞書に加える。説明を書いてもらうため、1回に加えるのは1語にする
+- 語ごとに、件数・最初に見つかった識別子・その場所を示す。例の場所を開くボタンも置く。略語や誤字を辞書に加えず、名前を直せるようにするため
+- 開いている文書は、保存前の内容で数える。フォルダごとにドメイン辞書が違えば、辞書ごとに分けて数える
+- CLI の `yogolint words` は連結語(`compound-word`)も数えるが、こちらは未知語だけにする(B1 と同じ)。ベースラインに記録した報告は、どちらも数える
+
+B4 の結果は、次の「B4・B8. ベースラインの記録し直し」の節にある。
+
+B5 は 2026年12月26日に作った。
+
+- コマンド `yogolint.createFiles`(「yogolint: 設定とドメイン辞書を作る」)は、`yogolint.toml` と `.yogolint/dicts/domain.toml` のうち無い物だけを作り、両方を開く。既にあるファイルは変えない
+- 設定のひな形は、項目を全てコメントにする。既定値のまま始められ、既定値を変えた版に上げても、ひな形に書いた古い値が残らない。ひな形が読めることと、書いてある値が既定値と同じことをテストで確かめる
+- コマンド `yogolint.exportDictionaries`(「yogolint: 標準辞書を書き出す(参照用)」)は、CLI の `yogolint dicts export` と同じファイルを書き出す。処理は `scaffold.rs` で共有する
+- 場所は CLI と同じ根(A6)。親のフォルダに `yogolint.toml` か `.yogolint/` があれば、そこに作る。フォルダが2つ以上あれば、どれにするかを選んでもらう
+- 言語サーバーへの要求は `yogolint/createFiles` と `yogolint/exportDictionaries`。設定が読めない状態でも答える
+- CLI に設定を作るコマンドは足していない(計画の B5 は拡張だけ)
+
 ### B4・B8. ベースラインの記録し直し
 
 `yogolint baseline` は、その時点の報告を全て記録する。名前を直した後に記録し直すと、まだ直していない新しい違反も記録され、以後は報告されない。3件を記録した後で違反を1つ足して記録し直すと、何も知らせずに4件になることを確かめた。README.md には「先に直しておく」と注意を書いたが、注意に頼らず防げるようにする。
@@ -1577,6 +1602,14 @@ B8 は 2026年12月26日に作った。
 - ベースラインのファイルが無ければ、作らずに終了コード 2 で止まる
 - `check` が「もう報告されない」と知らせるときの案内も、`yogolint baseline --prune` に変えた
 
+B4 は 2026年12月26日に作った。
+
+- 拡張のコマンド `yogolint.recordBaseline`(「yogolint: ベースラインを記録する」)が、言語サーバーに要求 `yogolint/baselineChanges` を送り、除く件数(もう報告されない記録)と加える件数(記録に無い報告)を受け取る。この段階では書かない
+- ベースラインがあれば、「直した分だけ除く」「今の報告を全て記録し直す」の順に、件数を添えて選んでもらう。新しい報告を加えるときは、件数を確認のダイアログで確かめてもらう
+- 確かめた件数を添えて、要求 `yogolint/recordBaseline` を送る。その間に報告が変わって件数が違っていれば、書かずに知らせる
+- 保存前の内容ではなく、保存してあるファイルから作る。CLI の `yogolint baseline` と同じ内容になる。書いた後は、開いている文書を検査し直す
+- フォルダごとにベースラインが違えば、どれに記録するかを選んでもらう
+
 ### B6. 文書の書き直し
 
 ベースラインと `yogolint dicts export` の説明は、README.md に加えた(2026年12月24日)。残りは次のとおり。
@@ -1587,10 +1620,18 @@ B8 は 2026年12月26日に作った。
 - README.md の見出し「## 規則」は変えない。言語サーバーと SARIF の報告が、この見出しへの URL を持っている。変えると、公開済みの版からのリンクが切れる
 - 仕様書の「## 設定・CLI・出力」などに残る、まだ無い `build-dict` や、今と違う例を直す
 
+2026年12月26日に書き直した。
+
+- README.md は、動作の例のすぐ後に「## VSCode で始める」を置き、「## コマンドラインで使う」をその後にした。ファイルの置き場所・ドメイン辞書・ベースラインの節は、どちらの使い方でも読む物として続ける
+- 拡張の README は「## 始め方」で、入れてから共有するまでの5つの手順を示し、詳しい使い方の節へつなぐ
+- 数字を含む語の登録は、README.md の「### 数字を含む語を登録する」に書いた。数字ごと `word` に書く方法と、`[numbers]` の表に書く方法がある
+- 他の文書やプログラムが URL で指す見出し(「## 規則」「## 設定 `yogolint.toml`」など)は変えていない
+- この仕様書では、`build-dict` の記述を将来の拡張とし、text 出力の例を実際の出力に替えた
+
 ### B7. 公開前の確認
 
 - 計測に使った 18 のリポジトリを 0.7.0 と新しい版で検査し、増えた報告と減った報告を全て説明できるようにする
-- VSCode 拡張のテストは、CI で ubuntu だけで動かしている。拡張を主な入口にするので、macOS と Windows でも動かす
+- VSCode 拡張のテストは、CI で ubuntu だけで動かしていた。拡張を主な入口にするので、macOS と Windows でも動かす。2026年12月26日に CI のジョブ `vscode extension` を3つの OS に広げ、どれでも通ることを確かめた。Marketplace の拡張ではなく、リポジトリのコードからビルドした言語サーバーと拡張を使うので、公開する前に確かめられる
 
 #### 0.8.0 の比較の結果
 
@@ -1609,6 +1650,19 @@ B8 は 2026年12月26日に作った。
 - 減った 325 件: 連番 134 件(版 `JAVA_9`・`ResponseV2` など 72 件、規格名・型名 `ipv4`・`ES256`・`int64` など 62 件)、版の短い語 `v` 126 件、数字と切り離されていた語の未知語・短い語・禁止語 63 件(ipv・pv・mp・woff・int など)、下の増えた報告と入れ替わった 2 件
 - 増えた 10 件: 連番のエラーに隠れていた未知語 8 件(`PydanticDeprecatedSince20` などの pydantic 7 件、gson の inet 1 件)と、入れ替わった 2 件(typeorm の `uint8ArrayToHex` は語が uint から uint8 に、commons-lang の `ISO8859_1_UNESCAPE` は同じ語の報告の内容が替わった)
 - `misc` は標準の `util` の異表記。同じ禁止語をドメイン辞書に書くと、標準の項目は `avoid` も含めて使わないので、項目を丸ごと写す(README.md の「標準辞書を見る・変える」に書いた)
+
+#### 0.9.0 の比較の結果
+
+2026年12月26日、同じ 18 のリポジトリ(同じコミット)を、0.8.0(タグ `v0.8.0`)と B1〜B11 を実装した版(B10 を除く)で検査し、報告を1件ずつ(JSON の全ての項目)比べた。設定ファイルは置かず、既定値で検査した。
+
+| 比べた物 | 結果 |
+| --- | --- |
+| 標準辞書だけ | 110,659 件 → 102,939 件。7,720 件減り、増えた報告は 0 件 |
+| 同じドメイン辞書(0.8.0 の `yogolint words` の下書き)を付ける | 75,373 件 → 67,653 件。7,720 件減り、増えた報告は 0 件 |
+| 0.8.0 で記録したベースラインで、新しい版を検査する | 18 のリポジトリの全てで、残りは 0 件 |
+
+- 減った 7,720 件は、全て1文字の名前の `short-word`。B11(使う範囲が狭ければ報告しない)による。ほかの規則の報告は、1件も変わらない
+- 0.8.0 の件数が前の比較(105,502 件)と違う理由は2つある。今回は black・pydantic のフォルダを `exclude` で外していない(5,209 件多い)。前の比較の後、0.8.0 の公開までに標準辞書を直した(52 件少ない)
 
 ### B9. 後から加えたフォルダ
 
