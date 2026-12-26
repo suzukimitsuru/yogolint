@@ -40,6 +40,11 @@
         "command": "yogolint.checkWorkspace",
         "title": "ワークスペースを検査",
         "category": "yogolint"
+      },
+      {
+        "command": "yogolint.listUnknownWords",
+        "title": "未知語を一覧して辞書に加える",
+        "category": "yogolint"
       }
     ],
     "configuration": {

@@ -110,6 +110,28 @@ suite("yogolint", () => {
     await waitFor(view, (found) => found.length === 1);
   });
 
+  test("未知語の一覧から、ドメイン辞書に加える", async () => {
+    const dictionary = vscode.Uri.joinPath(folder(), ".yogolint", "dicts", "domain.toml");
+    const view = vscode.Uri.joinPath(folder(), "src", "view.tsx");
+    await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(view));
+    await waitFor(view, (found) => found.length === 1);
+    let finished = false;
+    const listing = vscode.commands.executeCommand("yogolint.listUnknownWords").then(() => (finished = true));
+    // 一覧の先頭の語(最も多い mgr)を選び、品詞の先頭(名詞)を選ぶ。一覧が出る前の操作は何もしない
+    const deadline = Date.now() + 30_000;
+    while (!finished && Date.now() < deadline) {
+      await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    assert.ok(finished, "一覧が終わらない");
+    await listing;
+    const text = new TextDecoder().decode(await vscode.workspace.fs.readFile(dictionary)).replace(/\r\n/g, "\n");
+    assert.strictEqual(text, 'version = 1\nlayer = "domain"\n\n[[terms]]\nword = "mgr"\npos = "noun"\ndescription = ""\n');
+    await waitFor(view, (found) => found.length === 0);
+    await vscode.workspace.fs.delete(dictionary);
+    await waitFor(view, (found) => found.length === 1);
+  });
+
   test("無効にすると報告を消し、有効に戻すと検査し直す", async () => {
     await addOrderMgr();
     await waitFor(source(), (found) => found.length > 0);

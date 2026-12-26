@@ -6,6 +6,7 @@
 //! - 設定・辞書・ベースラインが変わったら(`workspace/didChangeWatchedFiles`)、読み直して開いている全文書を検査し直す
 //! - 開いていないファイルは、頼まれたときだけ検査する(要求 `yogolint/checkWorkspace`)。大きなリポジトリでは重いため。
 //!   一度頼まれたら、設定・辞書・ベースラインが変わるたびに全てのファイルを検査し直す(古い報告を残さないため)
+//! - 未知語の一覧は、全てのファイルから数えて返す(要求 `yogolint/unknownWords`)。「問題」パネルの報告は変えない
 //! - ワークスペースにフォルダを加えたり外したりしたら(`workspace/didChangeWorkspaceFolders`)、その分を読み、
 //!   開いている全文書を検査し直す
 //! - 未知語の報告には、ドメイン辞書に加えるクイックフィックスを出す(`textDocument/codeAction`)。項目の文と
@@ -26,7 +27,7 @@ use lsp_types::{
     DidOpenTextDocumentParams, InitializeParams, MessageType, NumberOrString, Position, PublishDiagnosticsParams,
     Range, ShowMessageParams, Uri, WorkspaceFolder,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use yogolint_core::extract::Extraction;
 use yogolint_core::{Finding, Language, Linter, Rule, Severity};
 
@@ -222,6 +223,14 @@ struct Server<'a> {
     published: HashMap<PathBuf, Uri>,
 }
 
+/// 未知語1つの出現回数と、最初に見つかった例
+struct UnknownWord {
+    count: usize,
+    example: String,
+    uri: Uri,
+    range: Range,
+}
+
 /// 1ファイルの検査の結果
 struct Diagnosis {
     diagnostics: Vec<Diagnostic>,
@@ -296,6 +305,7 @@ impl<'a> Server<'a> {
                 let message = is_checked.then(|| summary_text(&summary));
                 Response::new_ok(request.id, json!({ "message": message }))
             }
+            "yogolint/unknownWords" => Response::new_ok(request.id, json!({ "words": self.unknown_words()? })),
             _ => return self.reply_unsupported(request),
         };
         self.connection.sender.send(response.into())?;
@@ -342,18 +352,89 @@ impl<'a> Server<'a> {
                         command: Some(Command {
                             title,
                             command: ADD_TERM_COMMAND.to_string(),
-                            arguments: Some(vec![json!({
-                                "dictionary": dictionary.as_str(),
-                                // 辞書が無いか空なら、初めに書く
-                                "header": "version = 1\nlayer = \"domain\"\n",
-                                "entry": format!("[[terms]]\nword = \"{word}\"\npos = \"{pos}\"\ndescription = \"\"\n"),
-                            })]),
+                            arguments: Some(vec![new_term(dictionary.as_str(), word, pos)]),
                         }),
                         ..CodeAction::default()
                     }
                 })
             })
             .collect()
+    }
+
+    /// 全てのファイルの未知語を、出現回数の多い順に返す。設定を読めたフォルダが無ければ None。
+    /// ベースラインに記録した報告も数える(`yogolint words` と同じ)
+    fn unknown_words(&mut self) -> Result<Option<Vec<Value>>> {
+        let mut extracted = self.load_projects()?;
+        if self.projects.iter().all(|project| project.state.is_err()) {
+            return Ok(None);
+        }
+        // 開いている文書は、保存前の内容で数える
+        for document in self.documents.values() {
+            for (project, files) in self.projects.iter_mut().zip(&mut extracted) {
+                let file = files.iter_mut().find(|(path, ..)| *path == document.path);
+                if let (Ok(loaded), Some((_, language, text, extraction))) = (&mut project.state, file) {
+                    *extraction = loaded
+                        .linter
+                        .extract(*language, &document.text)
+                        .map_err(anyhow::Error::msg)?;
+                    loaded.linter.add_type_names(extraction);
+                    text.clone_from(&document.text);
+                }
+            }
+        }
+        // (ドメイン辞書, 語) → 件数と例。フォルダごとに辞書が違うことがある
+        let mut counts: HashMap<(String, String), UnknownWord> = HashMap::new();
+        for (index, files) in extracted.into_iter().enumerate() {
+            let mut dictionary = None;
+            for (path, language, text, extraction) in files {
+                let project = &self.projects[index];
+                let (Ok(loaded), Some(uri)) = (&project.state, project.file_uri(&path)) else {
+                    continue;
+                };
+                if self.project_index(&path) != Some(index) {
+                    continue;
+                }
+                let mut lines = None;
+                for finding in loaded.linter.check_extraction(language, &text, &extraction) {
+                    if finding.rule != Rule::UnknownWord || finding.severity == Severity::None {
+                        continue;
+                    }
+                    if dictionary.is_none() {
+                        dictionary = self.domain_dictionary_url(&uri).map(String::from);
+                    }
+                    let Some(dictionary) = &dictionary else {
+                        continue;
+                    };
+                    let lines = lines.get_or_insert_with(|| LineIndex::new(&text));
+                    counts
+                        .entry((dictionary.clone(), finding.word.clone()))
+                        .or_insert_with(|| UnknownWord {
+                            count: 0,
+                            example: finding.identifier.clone(),
+                            uri: uri.clone(),
+                            range: lines.range(&finding),
+                        })
+                        .count += 1;
+                }
+            }
+        }
+        let mut words: Vec<_> = counts.into_iter().collect();
+        words.sort_by(|((a_dictionary, a_word), a), ((b_dictionary, b_word), b)| {
+            (b.count, a_word, a_dictionary).cmp(&(a.count, b_word, b_dictionary))
+        });
+        let words = words.into_iter().map(|((dictionary, word), unknown)| {
+            json!({
+                "word": word,
+                "count": unknown.count,
+                "example": unknown.example,
+                "uri": unknown.uri,
+                "range": unknown.range,
+                "terms": TERM_PARTS_OF_SPEECH.map(|(pos, label)| {
+                    json!({ "label": label, "term": new_term(&dictionary, &word, pos) })
+                }),
+            })
+        });
+        Ok(Some(words.collect()))
     }
 
     fn handle_notification(&mut self, notification: Notification) -> Result<()> {
@@ -414,12 +495,7 @@ impl<'a> Server<'a> {
     /// 開いていないファイルも検査する。検査した件数を返す
     fn reload(&mut self) -> Result<Summary> {
         self.reload_at = None;
-        let (projects, extracted): (Vec<Project>, Vec<Vec<Extracted>>) = std::mem::take(&mut self.projects)
-            .into_iter()
-            .map(|project| Project::load(project.folder, project.config_path))
-            .unzip();
-        self.projects = projects;
-        self.show_load_errors()?;
+        let extracted = self.load_projects()?;
         let mut diagnoses = self.publish_all()?;
         if self.checks_workspace {
             diagnoses.extend(self.publish_unopened(extracted)?);
@@ -430,6 +506,17 @@ impl<'a> Server<'a> {
         let mut summary = Summary::new(&findings, files);
         summary.baselined = recorded;
         Ok(summary)
+    }
+
+    /// 設定・辞書・ベースラインを読み直す。フォルダごとの、抽出した対象ファイルを返す
+    fn load_projects(&mut self) -> Result<Vec<Vec<Extracted>>> {
+        let (projects, extracted) = std::mem::take(&mut self.projects)
+            .into_iter()
+            .map(|project| Project::load(project.folder, project.config_path))
+            .unzip();
+        self.projects = projects;
+        self.show_load_errors()?;
+        Ok(extracted)
     }
 
     /// 開いていないファイルを検査して報告を送る。前に送った報告のうち、もう無い物は消す
@@ -706,6 +793,16 @@ fn diagnose_extraction(
     }
 }
 
+/// クライアントのコマンド `yogolint.addTerm` の引数。ドメイン辞書に加える項目
+fn new_term(dictionary: &str, word: &str, pos: &str) -> Value {
+    json!({
+        "dictionary": dictionary,
+        // 辞書が無いか空なら、初めに書く
+        "header": "version = 1\nlayer = \"domain\"\n",
+        "entry": format!("[[terms]]\nword = \"{word}\"\npos = \"{pos}\"\ndescription = \"\"\n"),
+    })
+}
+
 /// 報告が未知語なら、その語。`diagnostic` が `data` に入れた物を読む
 fn unknown_word(diagnostic: &Diagnostic) -> Option<&str> {
     let is_unknown = diagnostic.code == Some(NumberOrString::String(Rule::UnknownWord.as_str().to_string()));
@@ -726,10 +823,7 @@ fn diagnostic(lines: &LineIndex, finding: &Finding, recorded: bool) -> Diagnosti
         text.push_str("(ベースラインに記録済み)");
     }
     Diagnostic {
-        range: Range {
-            start: lines.position(finding.location.start_byte),
-            end: lines.position(finding.location.end_byte),
-        },
+        range: lines.range(finding),
         severity: Some(severity),
         code: Some(NumberOrString::String(finding.rule.as_str().to_string())),
         code_description: RULES_URL.parse().ok().map(|url| CodeDescription { href: url }),
@@ -752,6 +846,14 @@ impl<'a> LineIndex<'a> {
             .chain(text.match_indices('\n').map(|(index, _)| index + 1))
             .collect();
         LineIndex { text, starts }
+    }
+
+    /// 報告の語の範囲
+    fn range(&self, finding: &Finding) -> Range {
+        Range {
+            start: self.position(finding.location.start_byte),
+            end: self.position(finding.location.end_byte),
+        }
     }
 
     fn position(&self, byte: usize) -> Position {

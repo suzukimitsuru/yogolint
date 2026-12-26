@@ -5,6 +5,7 @@ import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
 import { addTerm, isDomainDictionary } from "./dictionary";
+import { pickUnknownWord, UnknownWord } from "./words";
 import { FileChangeType, DidChangeWatchedFilesNotification, LanguageClient, LanguageClientOptions, ServerOptions } from "vscode-languageclient/node";
 
 let client: LanguageClient | undefined;
@@ -34,6 +35,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }),
   );
   context.subscriptions.push(vscode.commands.registerCommand("yogolint.checkWorkspace", checkWorkspace));
+  context.subscriptions.push(vscode.commands.registerCommand("yogolint.listUnknownWords", listUnknownWords));
   await start(context);
 }
 
@@ -43,28 +45,46 @@ export async function deactivate(): Promise<void> {
 
 /** ワークスペースの全てのファイルを検査し、件数の要約を知らせて返す */
 async function checkWorkspace(): Promise<string | undefined> {
+  const response = await request<{ message: string | null }>("yogolint/checkWorkspace", "ワークスペースを検査している");
+  // 設定を読めなければ、言語サーバーが理由を知らせている
+  if (response === undefined || response.message === null) {
+    return undefined;
+  }
+  const open = "「問題」パネルを開く";
+  void vscode.window.showInformationMessage(`yogolint: ${response.message}`, open).then((selected) => {
+    if (selected === open) {
+      void vscode.commands.executeCommand("workbench.actions.view.problems");
+    }
+  });
+  return response.message;
+}
+
+/** ワークスペースの未知語を一覧し、選んだ語をドメイン辞書に加える */
+async function listUnknownWords(): Promise<void> {
+  const response = await request<{ words: UnknownWord[] | null }>("yogolint/unknownWords", "未知語を集めている");
+  if (response === undefined || response.words === null) {
+    return;
+  }
+  if (response.words.length === 0) {
+    void vscode.window.showInformationMessage("yogolint: 未知語は無い");
+    return;
+  }
+  await pickUnknownWord(response.words);
+}
+
+/** 進み具合を出しながら言語サーバーに頼む。頼めなければ、理由を知らせて undefined を返す */
+async function request<Result>(method: string, title: string): Promise<Result | undefined> {
   const running = client;
   if (!running?.isRunning()) {
     void vscode.window.showWarningMessage("yogolint が動いていない。設定 yogolint.enable を確かめる");
     return undefined;
   }
   try {
-    const { message } = await vscode.window.withProgress(
-      { location: vscode.ProgressLocation.Notification, title: "yogolint: ワークスペースを検査している" },
-      () => running.sendRequest<{ message: string | null }>("yogolint/checkWorkspace"),
+    return await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `yogolint: ${title}` }, () =>
+      running.sendRequest<Result>(method),
     );
-    if (message === null) {
-      return undefined;
-    }
-    const open = "「問題」パネルを開く";
-    void vscode.window.showInformationMessage(`yogolint: ${message}`, open).then((selected) => {
-      if (selected === open) {
-        void vscode.commands.executeCommand("workbench.actions.view.problems");
-      }
-    });
-    return message;
   } catch (error) {
-    void vscode.window.showErrorMessage(`yogolint: ワークスペースを検査できない: ${error instanceof Error ? error.message : error}`);
+    void vscode.window.showErrorMessage(`yogolint: 言語サーバーが答えない: ${error instanceof Error ? error.message : error}`);
     return undefined;
   }
 }

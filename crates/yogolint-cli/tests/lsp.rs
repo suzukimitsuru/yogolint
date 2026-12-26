@@ -526,6 +526,70 @@ fn checks_all_files_on_request() {
 }
 
 #[test]
+fn lists_unknown_words_by_count() {
+    let dictionary = "version = 1\nlayer = \"domain\"\n[[terms]]\nword = \"nyuka\"\npos = \"noun\"\n";
+    let directory = project(&[
+        ("src/lib.rs", "fn load(nyuka: u32, zaiko: u32) {}\n"),
+        ("src/stock.rs", "/* 😀 */ struct ShukkaDate;\nstruct ZaikoDate;\n"),
+        ("src/open.rs", ""),
+        ("inner/.yogolint/dicts/domain.toml", dictionary),
+        ("inner/src/lib.rs", "fn load(nyuka: u32, zaiko: u32) {}\n"),
+    ]);
+    let root = directory.path().canonicalize().unwrap();
+    let mut client = Client::start(&root);
+    client.notify(
+        "workspace/didChangeWorkspaceFolders",
+        json!({ "event": { "added": [{ "uri": uri(&root.join("inner")), "name": "inner" }], "removed": [] } }),
+    );
+    // 開いている文書は、保存前の内容で数える
+    let open_uri = uri(&root.join("src/open.rs"));
+    client.open(&open_uri, "struct ShukkaCode;\nstruct ShukkaName;\n");
+    client.diagnostics(&open_uri);
+
+    let id = client.send_request("yogolint/unknownWords", Value::Null);
+    let (published, response) = client.collect_until_response(id);
+    // 「問題」パネルの報告は変えない
+    assert!(published.is_empty(), "{published:?}");
+    let words = response["result"]["words"].as_array().unwrap();
+    let outer = url_from_path(&root.join(".yogolint/dicts/domain.toml"));
+    let inner = url_from_path(&root.join("inner/.yogolint/dicts/domain.toml"));
+    let summary: Vec<_> = words
+        .iter()
+        .map(|word| {
+            (
+                word["word"].as_str().unwrap(),
+                word["count"].as_i64().unwrap(),
+                word["terms"][0]["term"]["dictionary"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    // 多い順、同じなら語の順。フォルダの辞書ごとに分けて数える
+    assert_eq!(
+        summary,
+        [
+            ("shukka", 3, outer.as_str()),
+            ("zaiko", 2, outer.as_str()),
+            ("nyuka", 1, outer.as_str()),
+            ("zaiko", 1, inner.as_str()),
+        ]
+    );
+    assert_eq!(words[2]["example"], "nyuka");
+    assert_eq!(words[2]["uri"], uri(&root.join("src/lib.rs")));
+    assert_eq!(
+        words[2]["range"],
+        json!({ "start": { "line": 0, "character": 8 }, "end": { "line": 0, "character": 13 } })
+    );
+    let labels: Vec<_> = words[0]["terms"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|term| term["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(labels, ["名詞", "動詞", "形容詞"]);
+    client.shut_down();
+}
+
+#[test]
 fn checks_each_file_with_the_deepest_folder() {
     let directory = project(&[
         ("src/lib.rs", "struct ShukkaDate;\n"),
