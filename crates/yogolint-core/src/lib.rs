@@ -20,6 +20,8 @@ pub use extract::Language;
 #[serde(rename_all = "lowercase")]
 pub enum Severity {
     None,
+    // 重大度の名前で、「情報」という意味の雑音語ではない
+    // yogolint-disable-next-line info
     Info,
     Warning,
     Error,
@@ -204,10 +206,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rule_names_match_serde_names() {
+    fn rule_names_match_serialized_names() {
         for rule in Rule::ALL {
-            let serialized = serde_json::to_string(&rule).unwrap();
-            assert_eq!(serialized, format!("\"{}\"", rule.as_str()));
+            let serialized_name = serde_json::to_string(&rule).unwrap();
+            assert_eq!(serialized_name, format!("\"{}\"", rule.as_str()));
         }
     }
 }

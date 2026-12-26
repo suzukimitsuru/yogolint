@@ -173,7 +173,7 @@ struct Project {
 }
 
 struct Loaded {
-    base_dir: PathBuf,
+    root: PathBuf,
     filter: Filter,
     linter: Linter,
     baseline: Option<Baseline>,
@@ -214,11 +214,11 @@ impl Loaded {
     fn load(root: &Path, config_path: Option<&Path>) -> Result<(Loaded, Vec<Extracted>)> {
         let workspace = match config_path {
             Some(path) => Workspace::load(Some(path))?,
-            None => Workspace::load_dir(&find_root(root))?,
+            None => Workspace::load_directory(&find_root(root))?,
         };
         let (linter, extracted) = workspace.linter_with_type_names()?;
         let loaded = Loaded {
-            base_dir: workspace.base_dir.clone(),
+            root: workspace.root.clone(),
             filter: workspace.filter()?,
             linter,
             baseline: Baseline::read(&workspace.baseline_path())?,
@@ -255,7 +255,7 @@ struct Server<'a> {
     /// 開いていないファイルも検査するか。`yogolint/checkWorkspace` を受けたら true
     checks_workspace: bool,
     /// 報告を送ってある、開いていないファイル
-    published: HashMap<PathBuf, Uri>,
+    published_files: HashMap<PathBuf, Uri>,
 }
 
 /// 未知語1つの出現回数と、最初に見つかった例
@@ -272,20 +272,23 @@ struct BaselineCounts {
     /// ベースラインのパス
     baseline: String,
     /// ファイルがあるか
-    exists: bool,
+    #[serde(rename = "exists")]
+    has_file: bool,
     /// もう報告されない記録の件数
-    removed: usize,
+    #[serde(rename = "removed")]
+    removed_count: usize,
     /// 記録に無い報告の件数
-    added: usize,
+    #[serde(rename = "added")]
+    added_count: usize,
 }
 
 struct BaselineChange {
     counts: BaselineCounts,
     path: PathBuf,
     /// 今の報告を全て記録したベースライン
-    all: Baseline,
+    full_baseline: Baseline,
     /// 直した分だけを除いたベースライン。ファイルが無ければ None
-    pruned: Option<Baseline>,
+    pruned_baseline: Option<Baseline>,
 }
 
 #[derive(Deserialize)]
@@ -307,7 +310,7 @@ struct RecordBaselineParams {
 struct Diagnosis {
     diagnostics: Vec<Diagnostic>,
     /// ベースラインに記録の無い報告
-    new: Vec<FileFinding>,
+    new_findings: Vec<FileFinding>,
     /// ベースラインに記録してある報告の件数
     recorded: usize,
 }
@@ -325,7 +328,7 @@ impl<'a> Server<'a> {
             pending: HashMap::new(),
             reload_at: None,
             checks_workspace: false,
-            published: HashMap::new(),
+            published_files: HashMap::new(),
         }
     }
 
@@ -343,13 +346,13 @@ impl<'a> Server<'a> {
                     if self.connection.handle_shutdown(&request)? {
                         return Ok(());
                     }
-                    self.handle_request(request)?;
+                    self.answer_request(request)?;
                 }
                 Ok(Message::Notification(notification)) => {
                     if notification.method == "exit" {
                         return Ok(());
                     }
-                    self.handle_notification(notification)?;
+                    self.apply_notification(notification)?;
                 }
                 // client/registerCapability・client/unregisterCapability への応答
                 Ok(Message::Response(_)) => {}
@@ -363,7 +366,7 @@ impl<'a> Server<'a> {
         }
     }
 
-    fn handle_request(&mut self, request: Request) -> Result<()> {
+    fn answer_request(&mut self, request: Request) -> Result<()> {
         let response = match request.method.as_str() {
             "textDocument/codeAction" => match serde_json::from_value(request.params) {
                 Ok(params) => Response::new_ok(request.id, self.quick_fixes(params)),
@@ -392,10 +395,10 @@ impl<'a> Server<'a> {
             }),
             "yogolint/createFiles" => respond(request, |params: FolderParams| {
                 let root = self.root_of(&params.folder)?;
-                let created = create_files(&root)?;
+                let created_files = create_files(&root)?;
                 self.reload()?;
                 Ok(json!({
-                    "created": created,
+                    "created": created_files,
                     "config": file_url(&root.join(CONFIG_FILE))?,
                     "dictionary": file_url(&root.join(DOMAIN_DICTIONARY_FILE))?,
                 }))
@@ -415,8 +418,8 @@ impl<'a> Server<'a> {
     fn domain_dictionary_url(&self, uri: &Uri) -> Option<url::Url> {
         let path = file_path(uri)?;
         let project = &self.projects[self.project_index(&canonical(&path))?];
-        let base_dir = client_ancestor(&path, &project.state.as_ref().ok()?.base_dir);
-        url::Url::from_file_path(base_dir.join(DOMAIN_DICTIONARY_FILE)).ok()
+        let root = client_ancestor(&path, &project.state.as_ref().ok()?.root);
+        url::Url::from_file_path(root.join(DOMAIN_DICTIONARY_FILE)).ok()
     }
 
     /// ワークスペースのフォルダの根を、クライアントが使うパスで返す。設定が読めなくても答える
@@ -552,7 +555,7 @@ impl<'a> Server<'a> {
             let Ok(loaded) = &project.state else {
                 continue;
             };
-            let path = loaded.base_dir.join(BASELINE_FILE);
+            let path = loaded.root.join(BASELINE_FILE);
             // 同じ根を持つフォルダが2つあっても、ベースラインは1つ
             if changes.iter().any(|change| change.path == path) {
                 continue;
@@ -568,24 +571,24 @@ impl<'a> Server<'a> {
                 })
                 .collect();
             let findings = reported(findings);
-            let all = Baseline::from_findings(&loaded.base_dir, &findings);
-            let (pruned, removed, added) = match &loaded.baseline {
+            let full_baseline = Baseline::from_findings(&loaded.root, &findings);
+            let (pruned_baseline, removed_count, added_count) = match &loaded.baseline {
                 Some(baseline) => {
-                    let (pruned, removed, added) = baseline.pruned(&loaded.base_dir, findings);
-                    (Some(pruned), removed, added)
+                    let (pruned, removed_count, added_count) = baseline.pruned(&loaded.root, findings);
+                    (Some(pruned), removed_count, added_count)
                 }
                 None => (None, 0, findings.len()),
             };
             changes.push(BaselineChange {
                 counts: BaselineCounts {
                     baseline: path.display().to_string(),
-                    exists: pruned.is_some(),
-                    removed,
-                    added,
+                    has_file: pruned_baseline.is_some(),
+                    removed_count,
+                    added_count,
                 },
                 path,
-                all,
-                pruned,
+                full_baseline,
+                pruned_baseline,
             });
         }
         let is_loaded = self.projects.iter().any(|project| project.state.is_ok());
@@ -599,43 +602,47 @@ impl<'a> Server<'a> {
             .into_iter()
             .find(|change| change.counts == params.counts)
             .context("確かめた後で報告が変わったので、記録しなかった。もう一度実行する")?;
-        let BaselineCounts { removed, added, .. } = change.counts;
+        let BaselineCounts {
+            removed_count: removed,
+            added_count: added,
+            ..
+        } = change.counts;
         let message = if params.prune {
             let pruned = change
-                .pruned
+                .pruned_baseline
                 .context("ベースラインが無いので、直した分だけを除くことはできない")?;
             pruned.write(&change.path)?;
             format!(
                 "{BASELINE_FILE} から、もう報告されない {removed} 件を除いた(残り {} 件)",
-                pruned.len()
+                pruned.finding_count()
             )
         } else {
-            change.all.write(&change.path)?;
+            change.full_baseline.write(&change.path)?;
             format!(
                 "{BASELINE_FILE} に {} 件の報告を記録した({added} 件を加え、{removed} 件を除いた)",
-                change.all.len()
+                change.full_baseline.finding_count()
             )
         };
         self.reload()?;
         Ok(message)
     }
 
-    fn handle_notification(&mut self, notification: Notification) -> Result<()> {
+    fn apply_notification(&mut self, notification: Notification) -> Result<()> {
         match notification.method.as_str() {
             "textDocument/didOpen" => {
                 let params: DidOpenTextDocumentParams = serde_json::from_value(notification.params)?;
-                let item = params.text_document;
-                let key = item.uri.as_str().to_string();
-                let Some(path) = file_path(&item.uri) else {
+                let document = params.text_document;
+                let key = document.uri.as_str().to_string();
+                let Some(path) = file_path(&document.uri) else {
                     return Ok(());
                 };
                 self.documents.insert(
                     key.clone(),
                     Document {
-                        uri: item.uri,
+                        uri: document.uri,
                         path: canonical(&path),
-                        version: item.version,
-                        text: item.text,
+                        version: document.version,
+                        text: document.text,
                     },
                 );
                 self.pending.remove(&key);
@@ -685,7 +692,10 @@ impl<'a> Server<'a> {
         }
         let files = diagnoses.len();
         let recorded = diagnoses.iter().map(|diagnosis| diagnosis.recorded).sum();
-        let findings: Vec<FileFinding> = diagnoses.into_iter().flat_map(|diagnosis| diagnosis.new).collect();
+        let findings: Vec<FileFinding> = diagnoses
+            .into_iter()
+            .flat_map(|diagnosis| diagnosis.new_findings)
+            .collect();
         let mut summary = Summary::new(&findings, files);
         summary.baselined = recorded;
         Ok(summary)
@@ -705,7 +715,7 @@ impl<'a> Server<'a> {
     /// 開いていないファイルを検査して報告を送る。前に送った報告のうち、もう無い物は消す
     fn publish_unopened(&mut self, extracted: Vec<Vec<Extracted>>) -> Result<Vec<Diagnosis>> {
         let opened: HashSet<PathBuf> = self.documents.values().map(|document| document.path.clone()).collect();
-        let mut previous = std::mem::take(&mut self.published);
+        let mut previous_files = std::mem::take(&mut self.published_files);
         let mut diagnoses = Vec::new();
         for (index, files) in extracted.into_iter().enumerate() {
             for (path, language, text, extraction) in files {
@@ -718,10 +728,10 @@ impl<'a> Server<'a> {
                     continue;
                 };
                 let mut diagnosis = diagnose_extraction(loaded, &path, language, &text, &extraction);
-                let had_diagnostics = previous.remove(&path).is_some();
+                let had_diagnostics = previous_files.remove(&path).is_some();
                 let diagnostics = std::mem::take(&mut diagnosis.diagnostics);
                 if !diagnostics.is_empty() {
-                    self.published.insert(path, uri.clone());
+                    self.published_files.insert(path, uri.clone());
                 }
                 if !diagnostics.is_empty() || had_diagnostics {
                     self.send_diagnostics(uri, diagnostics, None)?;
@@ -729,7 +739,7 @@ impl<'a> Server<'a> {
                 diagnoses.push(diagnosis);
             }
         }
-        for (path, uri) in previous {
+        for (path, uri) in previous_files {
             if !opened.contains(&path) {
                 self.send_diagnostics(uri, Vec::new(), None)?;
             }
@@ -739,7 +749,7 @@ impl<'a> Server<'a> {
 
     /// 閉じた文書の報告を消す。ワークスペースの検査を頼まれていれば、保存してある内容の報告に替える
     fn publish_closed(&mut self, document: Document) -> Result<()> {
-        self.published.remove(&document.path);
+        self.published_files.remove(&document.path);
         let mut diagnostics = Vec::new();
         if self.checks_workspace
             && let Some(index) = self.project_index(&document.path)
@@ -750,20 +760,20 @@ impl<'a> Server<'a> {
             diagnostics = diagnosis.diagnostics;
         }
         if !diagnostics.is_empty() {
-            self.published.insert(document.path, document.uri.clone());
+            self.published_files.insert(document.path, document.uri.clone());
         }
         self.send_diagnostics(document.uri, diagnostics, None)
     }
 
     /// ワークスペースから外したフォルダと、加えたフォルダを反映する
-    fn update_folders(&mut self, removed: Vec<PathBuf>, added: Vec<PathBuf>) -> Result<()> {
+    fn update_folders(&mut self, removed_folders: Vec<PathBuf>, added_folders: Vec<PathBuf>) -> Result<()> {
         // `--config` を指定していれば、フォルダに関わらずその設定だけを使う
         if self.projects.iter().any(|project| project.config_path.is_some()) {
             return Ok(());
         }
-        let removed: Vec<PathBuf> = removed.iter().map(|folder| canonical(folder)).collect();
-        self.projects.retain(|project| !removed.contains(&project.root));
-        for folder in added {
+        let removed_roots: Vec<PathBuf> = removed_folders.iter().map(|folder| canonical(folder)).collect();
+        self.projects.retain(|project| !removed_roots.contains(&project.root));
+        for folder in added_folders {
             let root = canonical(&folder);
             if self.projects.iter().any(|project| project.root == root) {
                 continue;
@@ -868,7 +878,7 @@ impl<'a> Server<'a> {
         };
         let supports_relative_patterns = watcher.supports_relative_patterns;
         let registration_id = |number: usize| format!("yogolint/watch/{number}");
-        let previous = (watcher.registration > 0).then(|| registration_id(watcher.registration));
+        let previous_id = (watcher.registration > 0).then(|| registration_id(watcher.registration));
         watcher.registration += 1;
         let id = registration_id(watcher.registration);
         let files = [CONFIG_FILE, DOMAIN_DICTIONARY_FILE, BASELINE_FILE, OLD_BASELINE_FILE];
@@ -905,7 +915,7 @@ impl<'a> Server<'a> {
         );
         self.connection.sender.send(request.into())?;
         // 新しい監視を頼んでから前の監視を取り消し、変更を見逃さないようにする
-        if let Some(previous) = previous {
+        if let Some(previous) = previous_id {
             let request = Request::new(
                 RequestId::from(format!("{previous}/unregister")),
                 "client/unregisterCapability".to_string(),
@@ -959,19 +969,23 @@ fn diagnose_extraction(
         })
         .collect();
     let findings = reported(findings);
-    let (new, recorded) = match &loaded.baseline {
-        Some(baseline) => baseline.split(&loaded.base_dir, findings),
+    let (new_findings, recorded) = match &loaded.baseline {
+        Some(baseline) => baseline.split(&loaded.root, findings),
         None => (findings, Vec::new()),
     };
     let lines = LineIndex::new(text);
-    let diagnostics = new
+    let diagnostics = new_findings
         .iter()
-        .map(|item| diagnostic(&lines, &item.finding, false))
-        .chain(recorded.iter().map(|item| diagnostic(&lines, &item.finding, true)))
+        .map(|file_finding| diagnostic(&lines, &file_finding.finding, false))
+        .chain(
+            recorded
+                .iter()
+                .map(|file_finding| diagnostic(&lines, &file_finding.finding, true)),
+        )
         .collect();
     Diagnosis {
         diagnostics,
-        new,
+        new_findings,
         recorded: recorded.len(),
     }
 }

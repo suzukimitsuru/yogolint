@@ -34,6 +34,8 @@ pub struct Summary {
     pub files: usize,
     pub errors: usize,
     pub warnings: usize,
+    // 重大度 info の件数。JSON の出力の項目名
+    // yogolint-disable-next-line infos
     pub infos: usize,
     /// ベースラインに記録してあるので除いた件数
     pub baselined: usize,
@@ -63,11 +65,16 @@ impl Summary {
 pub fn print_text(findings: &[FileFinding], summary: &Summary) {
     let rows: Vec<(String, &FileFinding)> = findings
         .iter()
-        .map(|item| {
-            let location = item.finding.location;
+        .map(|file_finding| {
+            let location = file_finding.finding.location;
             (
-                format!("{}:{}:{}", display_path(&item.path), location.line, location.column),
-                item,
+                format!(
+                    "{}:{}:{}",
+                    display_path(&file_finding.path),
+                    location.line,
+                    location.column
+                ),
+                file_finding,
             )
         })
         .collect();
@@ -75,12 +82,12 @@ pub fn print_text(findings: &[FileFinding], summary: &Summary) {
     // 長い識別子に引きずられないよう、識別子の列幅は上限を設ける
     let identifier_width = findings
         .iter()
-        .map(|item| item.finding.identifier.chars().count())
+        .map(|file_finding| file_finding.finding.identifier.chars().count())
         .max()
         .unwrap_or(0)
         .min(24);
-    for (location, item) in &rows {
-        let finding = &item.finding;
+    for (location, file_finding) in &rows {
+        let finding = &file_finding.finding;
         println!(
             "{location:<location_width$}  {:<7}  {:<identifier_width$}  {}  [{}]",
             finding.severity.as_str(),
@@ -148,8 +155,11 @@ pub struct WordCount {
 /// 指定した規則の語を、出現回数の多い順に数える。
 pub fn count_words(findings: &[FileFinding], rules: &[Rule]) -> Vec<WordCount> {
     let mut counts: HashMap<(String, Rule), WordCount> = HashMap::new();
-    for item in findings.iter().filter(|item| rules.contains(&item.finding.rule)) {
-        let finding = &item.finding;
+    for file_finding in findings
+        .iter()
+        .filter(|file_finding| rules.contains(&file_finding.finding.rule))
+    {
+        let finding = &file_finding.finding;
         counts
             .entry((finding.word.clone(), finding.rule))
             .or_insert_with(|| WordCount {
@@ -159,7 +169,7 @@ pub fn count_words(findings: &[FileFinding], rules: &[Rule]) -> Vec<WordCount> {
                 example: finding.identifier.clone(),
                 location: format!(
                     "{}:{}:{}",
-                    display_path(&item.path),
+                    display_path(&file_finding.path),
                     finding.location.line,
                     finding.location.column
                 ),

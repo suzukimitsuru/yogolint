@@ -109,10 +109,10 @@ impl Linter {
             for finding in self.check_definition(definition, &naming) {
                 let start_byte = definition.start_byte + finding.start;
                 let end_byte = definition.start_byte + finding.end;
-                let suppressed = disabled.get(&definition.row).is_some_and(|words| {
-                    words.is_empty() || words.iter().any(|word| *word == finding.word || *word == finding.base)
+                let is_suppressed = disabled.get(&definition.row).is_some_and(|words| {
+                    words.is_empty() || words.iter().any(|word| *word == finding.word || *word == finding.lemma)
                 });
-                if suppressed {
+                if is_suppressed {
                     continue;
                 }
                 findings.push(Finding {
@@ -161,7 +161,7 @@ impl Linter {
             start: trim_start,
             end: trim_end,
             word: identifier.to_string(),
-            base: identifier.to_string(),
+            lemma: identifier.to_string(),
             rule,
             severity,
             message,
@@ -180,10 +180,10 @@ impl Linter {
             return vec![];
         }
         // 使う所が宣言の近くに全て見えていれば、1文字の名前でも意味を取り違えにくい
-        let used_nearby = definition
+        let is_used_nearby = definition
             .local_lines
             .is_some_and(|lines| lines <= self.config.short_name_max_lines);
-        if used_nearby && trimmed.len() < self.config.min_word_length {
+        if is_used_nearby && trimmed.len() < self.config.min_word_length {
             return vec![];
         }
 
@@ -206,10 +206,10 @@ impl Linter {
             return vec![whole(Rule::DeniedPattern, severity, reason, suggestions)];
         }
 
-        let last = words.len().saturating_sub(1);
+        let last_index = words.len().saturating_sub(1);
         let position_of = |index: usize| WordPosition {
-            first: index == 0,
-            last: index == last,
+            is_first: index == 0,
+            is_last: index == last_index,
         };
         let verdicts: Vec<Verdict> = words
             .iter()
@@ -234,15 +234,15 @@ impl Linter {
             match verdict {
                 Verdict::Report { rule, .. }
                     if definition.is_test
-                        && position.first
+                        && position.is_first
                         && matches!(rule, Rule::DeniedWord | Rule::AvoidedWord)
                         && !matches!(
                             self.judge_word(
                                 &word.text,
                                 kind,
                                 WordPosition {
-                                    first: false,
-                                    last: position.last
+                                    is_first: false,
+                                    is_last: position.is_last
                                 },
                                 naming
                             ),
@@ -262,7 +262,7 @@ impl Linter {
                 }
                 // テスト関数の名前は文で書き、注釈の型は指示や条件で書くので、品詞位置は検査しない
                 Verdict::Allowed { .. } if definition.is_test || definition.is_annotation => {}
-                Verdict::Allowed { pos } if predicate_name && position.last => {
+                Verdict::Allowed { pos } if predicate_name && position.is_last => {
                     if let Some(finding) = self.check_verb_after_auxiliary(word, &pos, kind, &words[0], naming) {
                         findings.push(finding);
                     }
@@ -298,7 +298,7 @@ impl Linter {
         self.config
             .ignore_words
             .iter()
-            .any(|ignored| ignored.eq_ignore_ascii_case(word))
+            .any(|ignored_word| ignored_word.eq_ignore_ascii_case(word))
     }
 
     /// 1語を判定する。
@@ -307,7 +307,7 @@ impl Linter {
             return Verdict::Allowed { pos: vec![] };
         }
         // 言語の慣習で関数名の先頭に置く語(Rust の new)
-        if kind == Kind::Function && position.first && naming.function_head_words.contains(&text) {
+        if kind == Kind::Function && position.is_first && naming.function_head_words.contains(&text) {
             return Verdict::Allowed { pos: vec![] };
         }
         // 短すぎる語は、辞書を引く前に長さで判定する(辞書に冠詞として載る a も報告する)
@@ -322,7 +322,7 @@ impl Linter {
                 suggestions: vec![],
             };
         }
-        let candidates = base_forms(text, &self.dictionary);
+        let candidates = lemma_candidates(text, &self.dictionary);
         // 言語の標準ライブラリの用語(Rust の drop・clone など)。避ける同義語に当たっても許す
         if let Some(pos) = candidates.iter().find_map(|candidate| {
             naming
@@ -338,9 +338,9 @@ impl Linter {
         // 全て持つので数えない(managers を manager の複数形として禁止語で引く)
         let in_curated_layer = self
             .dictionary
-            .allowed
+            .allowed_words
             .get(text)
-            .is_some_and(|allowed| !allowed.layer.is_general());
+            .is_some_and(|entry| !entry.layer.is_general());
         let lookups = if in_curated_layer {
             &candidates[..1]
         } else {
@@ -349,17 +349,17 @@ impl Linter {
 
         // 1. 禁止語
         for candidate in lookups {
-            if let Some(denied) = self.dictionary.denied.get(candidate) {
-                let position_ok = match denied.position {
+            if let Some(denied) = self.dictionary.denied_words.get(candidate) {
+                let matches_position = match denied.position {
                     Position::Any => true,
-                    Position::First => position.first,
-                    Position::Last => position.last,
+                    Position::First => position.is_first,
+                    Position::Last => position.is_last,
                 };
-                let kind_ok = denied.kinds.is_empty() || denied.kinds.contains(&kind);
+                let matches_kind = denied.kinds.is_empty() || denied.kinds.contains(&kind);
                 // 文脈で意味が変わる禁止語は、設定の context-words に書いたときだけ禁止する
-                let context_ok =
+                let matches_context =
                     !denied.context_word || self.config.rules.denied_word.context_words.contains(&denied.word);
-                if position_ok && kind_ok && context_ok {
+                if matches_position && matches_kind && matches_context {
                     let reason = denied.reason.clone().unwrap_or_else(|| "禁止語".into());
                     let message = if denied.word == *candidate {
                         format!("{text}: {reason}")
@@ -380,21 +380,21 @@ impl Linter {
         // ドメイン辞書に登録した語は、標準辞書の避ける同義語に当たっても許す
         let in_domain = candidates.iter().any(|candidate| {
             self.dictionary
-                .allowed
+                .allowed_words
                 .get(candidate)
-                .is_some_and(|allowed| allowed.layer == Layer::Domain)
+                .is_some_and(|entry| entry.layer == Layer::Domain)
         });
         for candidate in lookups {
-            if let Some(avoid) = self.dictionary.avoid.get(candidate)
+            if let Some(avoid) = self.dictionary.avoided_words.get(candidate)
                 && !(in_domain && avoid.layer != Layer::Domain)
             {
                 let verb_like = avoid.canonical_pos.iter().any(|pos| pos == "verb" || pos == "prefix");
-                if !verb_like || (kind == Kind::Function && position.first) {
+                if !verb_like || (kind == Kind::Function && position.is_first) {
                     return Verdict::Report {
                         rule: Rule::AvoidedWord,
                         severity: self.config.rules.severity(Rule::AvoidedWord, avoid.severity),
-                        message: format!("{text} → {} を使う", avoid.canonical),
-                        suggestions: vec![avoid.canonical.clone()],
+                        message: format!("{text} → {} を使う", avoid.canonical_word),
+                        suggestions: vec![avoid.canonical_word.clone()],
                     };
                 }
             }
@@ -402,7 +402,7 @@ impl Linter {
 
         // 3. 許可層。-er・-ers を外して引いた動作主の名詞(getter → get、parser → parse)は名詞とする
         for candidate in &candidates {
-            if let Some(allowed) = self.dictionary.allowed.get(candidate) {
+            if let Some(allowed) = self.dictionary.allowed_words.get(candidate) {
                 let pos = if is_agent_noun(text, candidate) {
                     vec!["noun".to_string()]
                 } else {
@@ -415,20 +415,20 @@ impl Linter {
         // 4. 連結語
         // english 層の短い語(er・sh・uni など)は部品にしない(matcher を match / er に分けない)
         let is_word = |part: &str| {
-            base_forms(part, &self.dictionary).iter().any(|candidate| {
+            lemma_candidates(part, &self.dictionary).iter().any(|candidate| {
                 self.dictionary
-                    .allowed
+                    .allowed_words
                     .get(candidate)
-                    .is_some_and(|allowed| !allowed.layer.is_general() || candidate.len() >= 4)
+                    .is_some_and(|entry| !entry.layer.is_general() || candidate.len() >= 4)
             })
         };
         if let Some(parts) = decompose_compound(text, is_word) {
             if self.config.allow_compound_words {
                 let last_part = parts.last().map(String::as_str).unwrap_or(text);
-                let pos = base_forms(last_part, &self.dictionary)
+                let pos = lemma_candidates(last_part, &self.dictionary)
                     .iter()
-                    .find_map(|candidate| self.dictionary.allowed.get(candidate))
-                    .map(|allowed| allowed.pos.clone())
+                    .find_map(|candidate| self.dictionary.allowed_words.get(candidate))
+                    .map(|entry| entry.pos.clone())
                     .unwrap_or_default();
                 return Verdict::Allowed { pos };
             }
@@ -466,19 +466,19 @@ impl Linter {
             return None;
         }
         let place = if words.len() == 1 { "名前" } else { "名前の末尾" };
-        let (rule, allowed, place) = match kind {
-            Kind::Function if position.first => (
+        let (rule, allowed_pos, place) = match kind {
+            Kind::Function if position.is_first => (
                 Rule::FunctionFirstWordPartOfSpeech,
                 &naming.function_head,
                 "関数名の先頭",
             ),
-            Kind::Type if position.last => (Rule::TypeLastWordPartOfSpeech, &naming.type_ending, place),
-            Kind::Value if position.last => (Rule::ValueLastWordPartOfSpeech, &naming.value_ending, place),
-            Kind::Constant if position.last => (Rule::ConstantLastWordPartOfSpeech, &naming.constant_ending, place),
+            Kind::Type if position.is_last => (Rule::TypeLastWordPartOfSpeech, &naming.type_ending, place),
+            Kind::Value if position.is_last => (Rule::ValueLastWordPartOfSpeech, &naming.value_ending, place),
+            Kind::Constant if position.is_last => (Rule::ConstantLastWordPartOfSpeech, &naming.constant_ending, place),
             _ => return None,
         };
         let severity = self.severity(rule);
-        if pos.iter().any(|p| allowed.contains(p)) {
+        if pos.iter().any(|p| allowed_pos.contains(p)) {
             return None;
         }
         // 値・定数の名前の末尾が型名の最後の語なら、その分野の名詞として使っている(notify: Notify)
@@ -497,7 +497,7 @@ impl Linter {
             word,
             rule,
             severity,
-            format!("{}: {place}は{}にする", word.text, pos_labels(allowed)),
+            format!("{}: {place}は{}にする", word.text, pos_labels(allowed_pos)),
             vec![],
         ))
     }
@@ -513,16 +513,16 @@ impl Linter {
         prefix: &Word,
         naming: &Naming,
     ) -> Option<WordFinding> {
-        if !AUXILIARY_PREFIXES.contains(&prefix.text.as_str()) || !is_base_form_verb(&word.text, pos) {
+        if !AUXILIARY_PREFIXES.contains(&prefix.text.as_str()) || !is_bare_infinitive(&word.text, pos) {
             return None;
         }
-        let (rule, allowed) = match kind {
+        let (rule, allowed_pos) = match kind {
             Kind::Value => (Rule::ValueLastWordPartOfSpeech, &naming.value_ending),
             Kind::Constant => (Rule::ConstantLastWordPartOfSpeech, &naming.constant_ending),
             _ => return None,
         };
         // 設定で動詞を認めたとき(allow に verb)と、型名の最後の語(名詞として使っている)は報告しない
-        if pos.iter().any(|p| allowed.contains(p)) || self.is_type_word(&word.text) {
+        if pos.iter().any(|p| allowed_pos.contains(p)) || self.is_type_word(&word.text) {
             return None;
         }
         Some(WordFinding::new(
@@ -539,7 +539,7 @@ impl Linter {
 
     /// リポジトリの型名の最後の語か(原形にした形も見る)
     fn is_type_word(&self, text: &str) -> bool {
-        base_forms(text, &self.dictionary)
+        lemma_candidates(text, &self.dictionary)
             .iter()
             .any(|candidate| self.type_words.contains(candidate))
     }
@@ -571,7 +571,7 @@ taught thought thrown told torn trodden understood undone unwound wed wept woken
 /// 名詞・形容詞を兼ねない動詞の原形か(exist、teleport)。-ed・-ing で終わる語(enabled、loading、vectored)と
 /// 不規則な過去分詞(hidden)は分詞として除く。語幹が2文字以下の語(need、feed)は原形とみなす。
 /// 三人称単数の -s(exists)は原形と同じく扱う
-fn is_base_form_verb(text: &str, pos: &[String]) -> bool {
+fn is_bare_infinitive(text: &str, pos: &[String]) -> bool {
     if pos.is_empty()
         || !pos.iter().all(|p| p == "verb")
         || IRREGULAR_PAST_PARTICIPLES
@@ -624,8 +624,8 @@ fn pos_labels(pos: &[String]) -> String {
 
 #[derive(Debug, Clone, Copy)]
 struct WordPosition {
-    first: bool,
-    last: bool,
+    is_first: bool,
+    is_last: bool,
 }
 
 /// 識別子の中の1語についての報告
@@ -634,7 +634,7 @@ struct WordFinding {
     end: usize,
     word: String,
     /// 抑止コメントとの照合用(現状は word と同じ)
-    base: String,
+    lemma: String,
     rule: Rule,
     severity: Severity,
     message: String,
@@ -647,7 +647,7 @@ impl WordFinding {
             start: word.start,
             end: word.end,
             word: word.text.clone(),
-            base: word.text.clone(),
+            lemma: word.text.clone(),
             rule,
             severity,
             message,
@@ -720,41 +720,41 @@ fn check_noun_verb_order(
 
 /// 原形の候補。語そのもの、forms に登録した原形、規則変化(-s / -es / -ies / -ed / -ing)と
 /// 動作主の名詞(-er / -ers。matcher → match、parser → parse)を外した形の順。
-pub fn base_forms(text: &str, dictionary: &Dictionary) -> Vec<String> {
+pub fn lemma_candidates(text: &str, dictionary: &Dictionary) -> Vec<String> {
     let mut candidates = vec![text.to_string()];
-    let mut push = |candidate: String| {
+    let mut add_candidate = |candidate: String| {
         if candidate.len() >= 2 && !candidates.contains(&candidate) {
             candidates.push(candidate);
         }
     };
-    if let Some(allowed) = dictionary.allowed.get(text) {
-        push(allowed.base.clone());
+    if let Some(allowed) = dictionary.allowed_words.get(text) {
+        add_candidate(allowed.lemma.clone());
     }
     if let Some(stem) = text.strip_suffix("ies") {
-        push(format!("{stem}y"));
+        add_candidate(format!("{stem}y"));
     }
     if let Some(stem) = text.strip_suffix("es") {
-        push(stem.to_string());
+        add_candidate(stem.to_string());
     }
     if let Some(stem) = text.strip_suffix('s')
         && !text.ends_with("ss")
     {
-        push(stem.to_string());
+        add_candidate(stem.to_string());
     }
     for suffix in ["ed", "ing", "er", "ers"] {
         // -er は語幹が4文字以上のときだけ(user → us、iter → it としない)
         let min_stem = if suffix.starts_with("er") { 4 } else { 1 };
         if let Some(stem) = text.strip_suffix(suffix).filter(|stem| stem.len() >= min_stem) {
-            push(stem.to_string());
-            push(format!("{stem}e"));
+            add_candidate(stem.to_string());
+            add_candidate(format!("{stem}e"));
             // stopped → stop
             let bytes = stem.as_bytes();
             if bytes.len() >= 2 && bytes[bytes.len() - 1] == bytes[bytes.len() - 2] {
-                push(stem[..stem.len() - 1].to_string());
+                add_candidate(stem[..stem.len() - 1].to_string());
             }
             // copied → copy
             if let Some(inner) = stem.strip_suffix('i') {
-                push(format!("{inner}y"));
+                add_candidate(format!("{inner}y"));
             }
         }
     }
@@ -863,8 +863,11 @@ forms = ["orders"]
         let check = "[[terms]]\nword = \"check\"\npos = \"verb\"\n";
         assert_eq!(words(check), ["dir", "manager"]);
         // ドメイン辞書に自分で書いた避ける同義語は、登録した語でも報告する
-        let inspect = "[[terms]]\nword = \"inspect\"\npos = \"verb\"\navoid = [\"check\"]\n";
-        assert_eq!(words(&format!("{check}{inspect}")), ["check", "dir", "manager"]);
+        let inspect_dictionary = "[[terms]]\nword = \"inspect\"\npos = \"verb\"\navoid = [\"check\"]\n";
+        assert_eq!(
+            words(&format!("{check}{inspect_dictionary}")),
+            ["check", "dir", "manager"]
+        );
         // 禁止語は、登録しても報告する
         assert_eq!(
             words("[[terms]]\nword = \"manager\"\npos = \"noun\"\n"),
@@ -1106,10 +1109,10 @@ forms = ["orders"]
     fn part_of_speech_rules() {
         // Rust では関数名の先頭語の品詞を問わない(getter の in_bounds、コンビネータの and_then)
         assert_eq!(check("fn only_price() {}\nfn in_bounds() {}\nfn and_then() {}"), vec![]);
-        let strict =
+        let strict_config =
             Config::from_toml("[rules.function-first-word-part-of-speech]\nallow = [\"verb\", \"prefix\"]").unwrap();
         assert_eq!(
-            linter(strict)
+            linter(strict_config)
                 .check_source(Language::Rust, "fn only_price() {}")
                 .unwrap()
                 .into_iter()
@@ -1476,7 +1479,7 @@ allow = ["noun"]
     }
 
     #[test]
-    fn non_ascii_identifiers_are_info() {
+    fn non_ascii_identifiers_are_reported_without_splitting() {
         assert_eq!(
             check("fn load() { let 注文 = 0; }"),
             vec![("注文".into(), Rule::NonAsciiIdentifier, Severity::Info)]

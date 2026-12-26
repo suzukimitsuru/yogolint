@@ -37,49 +37,52 @@ type Key = (String, String, &'static str, String);
 /// 設定ファイルのあるディレクトリからの相対パスを求める。どこから実行しても同じ鍵になるようにする。
 /// 実際のパスの問い合わせは遅いので、同じファイルなら1回で済ませる
 struct RelativePaths {
-    base: Option<PathBuf>,
-    known: HashMap<PathBuf, String>,
+    root: Option<PathBuf>,
+    known_paths: HashMap<PathBuf, String>,
 }
 
 impl RelativePaths {
-    fn new(base_dir: &Path) -> RelativePaths {
+    fn new(root: &Path) -> RelativePaths {
         RelativePaths {
-            base: base_dir.canonicalize().ok(),
-            known: HashMap::new(),
+            root: root.canonicalize().ok(),
+            known_paths: HashMap::new(),
         }
     }
 
     fn get(&mut self, path: &Path) -> String {
-        if let Some(relative) = self.known.get(path) {
+        if let Some(relative) = self.known_paths.get(path) {
             return relative.clone();
         }
-        let absolute = path.canonicalize().ok();
-        let relative = match (&self.base, &absolute) {
+        let absolute_path = path.canonicalize().ok();
+        let relative = match (&self.root, &absolute_path) {
             (Some(base), Some(absolute)) => absolute.strip_prefix(base).unwrap_or(path),
             _ => path,
         };
         let relative = display_path(relative);
-        self.known.insert(path.to_path_buf(), relative.clone());
+        self.known_paths.insert(path.to_path_buf(), relative.clone());
         relative
     }
 
-    fn key(&mut self, item: &FileFinding) -> Key {
+    fn key(&mut self, file_finding: &FileFinding) -> Key {
         (
-            self.get(&item.path),
-            item.finding.identifier.clone(),
-            item.finding.rule.as_str(),
-            item.finding.word.clone(),
+            self.get(&file_finding.path),
+            file_finding.finding.identifier.clone(),
+            file_finding.finding.rule.as_str(),
+            file_finding.finding.word.clone(),
         )
     }
 }
 
 impl Baseline {
     /// 報告から作る。同じ内容なら同じファイルになるよう、鍵の順に並べる
-    pub fn from_findings(base_dir: &Path, findings: &[FileFinding]) -> Baseline {
-        let mut paths = RelativePaths::new(base_dir);
+    pub fn from_findings(root: &Path, findings: &[FileFinding]) -> Baseline {
+        let mut paths = RelativePaths::new(root);
         let mut counts: BTreeMap<Key, (Rule, usize)> = BTreeMap::new();
-        for item in findings {
-            counts.entry(paths.key(item)).or_insert((item.finding.rule, 0)).1 += 1;
+        for file_finding in findings {
+            counts
+                .entry(paths.key(file_finding))
+                .or_insert((file_finding.finding.rule, 0))
+                .1 += 1;
         }
         let findings = counts
             .into_iter()
@@ -125,7 +128,7 @@ impl Baseline {
     }
 
     /// 記録した報告の件数
-    pub fn len(&self) -> usize {
+    pub fn finding_count(&self) -> usize {
         self.findings.iter().map(|entry| entry.count).sum()
     }
 
@@ -133,36 +136,39 @@ impl Baseline {
     /// もう無い件数は、検査したファイルの分だけ数える
     pub fn apply(
         &self,
-        base_dir: &Path,
+        root: &Path,
         findings: Vec<FileFinding>,
         checked_files: &[PathBuf],
     ) -> (Vec<FileFinding>, usize, usize) {
-        let mut paths = RelativePaths::new(base_dir);
-        let (kept, recorded, remaining) = match_findings(self.findings.iter(), &mut paths, findings);
-        let checked: BTreeSet<String> = checked_files.iter().map(|path| paths.get(path)).collect();
-        let stale = remaining
+        let mut paths = RelativePaths::new(root);
+        let (kept, recorded, remaining_counts) = match_findings(self.findings.iter(), &mut paths, findings);
+        let checked_paths: BTreeSet<String> = checked_files.iter().map(|path| paths.get(path)).collect();
+        let stale_count = remaining_counts
             .iter()
-            .filter(|((path, ..), _)| checked.contains(path))
+            .filter(|((path, ..), _)| checked_paths.contains(path))
             .map(|(_, count)| count)
             .sum();
-        (kept, recorded.len(), stale)
+        (kept, recorded.len(), stale_count)
     }
 
     /// もう報告されない記録を除いたベースライン。新しい報告は加えない。
     /// (ベースライン, 除いた件数, 記録に無い報告の件数) を返す。
     /// `findings` は、設定の対象を全て検査した報告
-    pub fn pruned(&self, base_dir: &Path, findings: Vec<FileFinding>) -> (Baseline, usize, usize) {
-        let (kept, recorded, _) = match_findings(self.findings.iter(), &mut RelativePaths::new(base_dir), findings);
-        let baseline = Baseline::from_findings(base_dir, &recorded);
-        let removed = self.len() - baseline.len();
+    pub fn pruned(&self, root: &Path, findings: Vec<FileFinding>) -> (Baseline, usize, usize) {
+        let (kept, recorded, _) = match_findings(self.findings.iter(), &mut RelativePaths::new(root), findings);
+        let baseline = Baseline::from_findings(root, &recorded);
+        let removed = self.finding_count() - baseline.finding_count();
         (baseline, removed, kept.len())
     }
 
     /// 報告を (記録に無い報告, 記録にある報告) に分ける。言語サーバーが、記録にある報告を情報として出すのに使う
-    pub fn split(&self, base_dir: &Path, findings: Vec<FileFinding>) -> (Vec<FileFinding>, Vec<FileFinding>) {
+    pub fn split(&self, root: &Path, findings: Vec<FileFinding>) -> (Vec<FileFinding>, Vec<FileFinding>) {
         // ファイルごとに呼ばれるので、報告のあるファイルの記録だけを突き合わせる
-        let mut paths = RelativePaths::new(base_dir);
-        let files: BTreeSet<String> = findings.iter().map(|item| paths.get(&item.path)).collect();
+        let mut paths = RelativePaths::new(root);
+        let files: BTreeSet<String> = findings
+            .iter()
+            .map(|file_finding| paths.get(&file_finding.path))
+            .collect();
         let entries = self.findings.iter().filter(|entry| files.contains(&entry.path));
         let (kept, recorded, _) = match_findings(entries, &mut paths, findings);
         (kept, recorded)
@@ -175,7 +181,7 @@ fn match_findings<'a>(
     paths: &mut RelativePaths,
     findings: Vec<FileFinding>,
 ) -> (Vec<FileFinding>, Vec<FileFinding>, BTreeMap<Key, usize>) {
-    let mut remaining: BTreeMap<Key, usize> = entries
+    let mut remaining_counts: BTreeMap<Key, usize> = entries
         .map(|entry| {
             let key = (
                 entry.path.clone(),
@@ -186,14 +192,15 @@ fn match_findings<'a>(
             (key, entry.count)
         })
         .collect();
-    let (recorded, kept): (Vec<FileFinding>, Vec<FileFinding>) = findings.into_iter().partition(|item| match remaining
-        .get_mut(&paths.key(item))
-    {
-        Some(count) if *count > 0 => {
-            *count -= 1;
-            true
-        }
-        _ => false,
-    });
-    (kept, recorded, remaining)
+    let (recorded, kept): (Vec<FileFinding>, Vec<FileFinding>) =
+        findings.into_iter().partition(
+            |file_finding| match remaining_counts.get_mut(&paths.key(file_finding)) {
+                Some(count) if *count > 0 => {
+                    *count -= 1;
+                    true
+                }
+                _ => false,
+            },
+        );
+    (kept, recorded, remaining_counts)
 }

@@ -78,14 +78,14 @@ impl Config {
     pub fn validate(&self, dictionary: &crate::Dictionary) -> Result<(), String> {
         for word in &self.rules.denied_word.context_words {
             let is_context_word = dictionary
-                .denied
+                .denied_words
                 .get(word)
-                .is_some_and(|denied| denied.context_word && denied.word == *word);
+                .is_some_and(|entry| entry.context_word && entry.word == *word);
             if !is_context_word {
-                let known: Vec<&str> = dictionary.context_words();
+                let known_words: Vec<&str> = dictionary.context_words();
                 return Err(format!(
                     "[rules.denied-word] の context-words の {word} は、文脈で意味が変わる禁止語ではない(辞書で context-word = true の語: {})",
-                    known.join(", ")
+                    known_words.join(", ")
                 ));
             }
         }

@@ -97,15 +97,15 @@ impl Client {
 
     /// 応答が届くまでの報告の (URI, 規則) と、応答
     fn collect_until_response(&mut self, id: i64) -> (Vec<(String, Vec<String>)>, Value) {
-        let mut published = Vec::new();
+        let mut published_codes = Vec::new();
         loop {
             let message = self.wait(|_| true);
             if message["method"] == "textDocument/publishDiagnostics" {
                 let params = &message["params"];
                 let file_uri = params["uri"].as_str().unwrap().to_string();
-                published.push((file_uri, codes(params["diagnostics"].as_array().unwrap())));
+                published_codes.push((file_uri, codes(params["diagnostics"].as_array().unwrap())));
             } else if message["id"] == id && message.get("method").is_none() {
-                return (published, message);
+                return (published_codes, message);
             }
         }
     }
@@ -143,7 +143,7 @@ impl Client {
         );
     }
 
-    fn change(&mut self, file_uri: &str, version: i32, text: &str) {
+    fn update_document(&mut self, file_uri: &str, version: i32, text: &str) {
         self.notify(
             "textDocument/didChange",
             json!({
@@ -153,7 +153,7 @@ impl Client {
         );
     }
 
-    fn shut_down(mut self) {
+    fn stop(mut self) {
         self.request("shutdown", Value::Null);
         self.notify("exit", Value::Null);
         let status = self.child.wait().unwrap();
@@ -217,12 +217,12 @@ fn reports_open_document_with_utf16_ranges_and_rechecks_changes() {
             .contains("github.com")
     );
 
-    client.change(&file_uri, 2, "fn load() {}\n");
+    client.update_document(&file_uri, 2, "fn load() {}\n");
     assert!(client.diagnostics(&file_uri).is_empty());
 
     client.notify("textDocument/didClose", json!({ "textDocument": { "uri": file_uri } }));
     assert!(client.diagnostics(&file_uri).is_empty());
-    client.shut_down();
+    client.stop();
 }
 
 #[test]
@@ -245,7 +245,7 @@ fn reports_typescript_documents() {
             "text": "export function OrderView() {\n  return <div />;\n}\n" } }),
     );
     assert!(client.diagnostics(&tsx_uri).is_empty());
-    client.shut_down();
+    client.stop();
 }
 
 #[test]
@@ -260,7 +260,7 @@ fn reports_python_documents() {
             "text": "class OrderMgr:\n    pass\n\n# yogolint-disable-next-line info\norder_info = 1\n" } }),
     );
     assert_eq!(codes(&client.diagnostics(&python_uri)), ["denied-word"]);
-    client.shut_down();
+    client.stop();
 }
 
 #[test]
@@ -275,11 +275,11 @@ fn reports_java_documents() {
             "text": "class OrderMgr {\n    // yogolint-disable-next-line info\n    int orderInfo;\n}\n" } }),
     );
     assert_eq!(codes(&client.diagnostics(&java_uri)), ["denied-word"]);
-    client.shut_down();
+    client.stop();
 }
 
 #[test]
-fn baseline_findings_are_information() {
+fn baseline_findings_have_lowest_severity() {
     let directory = project(&[("src/lib.rs", "struct OrderMgr;\n")]);
     let output = Command::new(env!("CARGO_BIN_EXE_yogolint"))
         .arg("baseline")
@@ -304,7 +304,7 @@ fn baseline_findings_are_information() {
         .collect();
     // 記録した OrderMgr は情報(3)、新しい UserMgr は警告(2)
     assert_eq!(summary, [(1, 2, false), (0, 3, true)]);
-    client.shut_down();
+    client.stop();
 }
 
 #[test]
@@ -343,7 +343,7 @@ fn reloads_dictionaries_and_skips_excluded_files() {
 
     client.open(&generated_uri, "fn load(shukka: u32) {}\n");
     assert!(client.diagnostics(&generated_uri).is_empty());
-    client.shut_down();
+    client.stop();
 }
 
 #[test]
@@ -369,7 +369,7 @@ fn uses_root_in_parent_directories() {
     let diagnostics = client.diagnostics(&file_uri);
     assert_eq!(diagnostics.len(), 1);
     assert!(diagnostics[0]["message"].as_str().unwrap().contains("shukka"));
-    client.shut_down();
+    client.stop();
 }
 
 #[test]
@@ -380,10 +380,10 @@ fn offers_to_add_unknown_words_to_the_domain_dictionary() {
     client.open(&file_uri, "struct OrderMgr;\nfn load(shukka: u32) {}\n");
     let diagnostics = client.diagnostics(&file_uri);
     assert_eq!(codes(&diagnostics), ["denied-word", "unknown-word"]);
-    let mut quick_fixes = |diagnostics: &[Value], only: Value| {
+    let mut quick_fixes = |diagnostics: &[Value], requested_kinds: Value| {
         let mut context = json!({ "diagnostics": diagnostics });
-        if !only.is_null() {
-            context["only"] = only;
+        if !requested_kinds.is_null() {
+            context["only"] = requested_kinds;
         }
         let params = json!({
             "textDocument": { "uri": file_uri },
@@ -426,7 +426,7 @@ fn offers_to_add_unknown_words_to_the_domain_dictionary() {
     fs::write(&path, text).unwrap();
     client.notify("workspace/didChangeWatchedFiles", json!({ "changes": [] }));
     assert_eq!(codes(&client.diagnostics(&file_uri)), ["denied-word"]);
-    client.shut_down();
+    client.stop();
 }
 
 #[cfg(unix)]
@@ -452,7 +452,7 @@ fn quick_fix_keeps_the_path_used_by_the_client() {
         response["result"][0]["command"]["arguments"][0]["dictionary"],
         url_from_path(&root.join("link/.yogolint/dicts/domain.toml"))
     );
-    client.shut_down();
+    client.stop();
 }
 
 #[test]
@@ -473,12 +473,12 @@ fn checks_all_files_on_request() {
 
     // 開いていないファイルも報告する。開いている文書は、保存前の内容で数える
     let id = client.send_request("yogolint/checkWorkspace", Value::Null);
-    let (published, response) = client.collect_until_response(id);
+    let (published_codes, response) = client.collect_until_response(id);
     assert_eq!(
         response["result"]["message"],
         "3 ファイル: エラー 0 件、警告 1 件、情報 0 件"
     );
-    let reported: Vec<_> = published.iter().filter(|(_, codes)| !codes.is_empty()).collect();
+    let reported: Vec<_> = published_codes.iter().filter(|(_, codes)| !codes.is_empty()).collect();
     assert_eq!(reported, [&(page_uri.clone(), vec!["unknown-word".to_string()])]);
 
     // 開いていないファイルの報告からも、辞書に加えられる
@@ -516,13 +516,13 @@ fn checks_all_files_on_request() {
     // 消したファイルの報告は、検査し直すと消える
     fs::remove_file(root.join("src/lib.rs")).unwrap();
     let id = client.send_request("yogolint/checkWorkspace", Value::Null);
-    let (published, response) = client.collect_until_response(id);
-    assert_eq!(published, [(source_uri, vec![])]);
+    let (published_codes, response) = client.collect_until_response(id);
+    assert_eq!(published_codes, [(source_uri, vec![])]);
     assert_eq!(
         response["result"]["message"],
         "2 ファイル: エラー 0 件、警告 0 件、情報 0 件"
     );
-    client.shut_down();
+    client.stop();
 }
 
 #[test]
@@ -547,12 +547,12 @@ fn lists_unknown_words_by_count() {
     client.diagnostics(&open_uri);
 
     let id = client.send_request("yogolint/unknownWords", Value::Null);
-    let (published, response) = client.collect_until_response(id);
+    let (published_codes, response) = client.collect_until_response(id);
     // 「問題」パネルの報告は変えない
-    assert!(published.is_empty(), "{published:?}");
+    assert!(published_codes.is_empty(), "{published_codes:?}");
     let words = response["result"]["words"].as_array().unwrap();
-    let outer = url_from_path(&root.join(".yogolint/dicts/domain.toml"));
-    let inner = url_from_path(&root.join("inner/.yogolint/dicts/domain.toml"));
+    let outer_url = url_from_path(&root.join(".yogolint/dicts/domain.toml"));
+    let inner_url = url_from_path(&root.join("inner/.yogolint/dicts/domain.toml"));
     let summary: Vec<_> = words
         .iter()
         .map(|word| {
@@ -567,10 +567,10 @@ fn lists_unknown_words_by_count() {
     assert_eq!(
         summary,
         [
-            ("shukka", 3, outer.as_str()),
-            ("zaiko", 2, outer.as_str()),
-            ("nyuka", 1, outer.as_str()),
-            ("zaiko", 1, inner.as_str()),
+            ("shukka", 3, outer_url.as_str()),
+            ("zaiko", 2, outer_url.as_str()),
+            ("nyuka", 1, outer_url.as_str()),
+            ("zaiko", 1, inner_url.as_str()),
         ]
     );
     assert_eq!(words[2]["example"], "nyuka");
@@ -586,7 +586,7 @@ fn lists_unknown_words_by_count() {
         .map(|term| term["label"].as_str().unwrap())
         .collect();
     assert_eq!(labels, ["名詞", "動詞", "形容詞"]);
-    client.shut_down();
+    client.stop();
 }
 
 #[test]
@@ -634,7 +634,7 @@ fn records_the_baseline_after_confirmation() {
     let diagnostics = client.diagnostics(&source_uri);
     let severities: Vec<_> = diagnostics
         .iter()
-        .map(|item| item["severity"].as_i64().unwrap())
+        .map(|diagnostic| diagnostic["severity"].as_i64().unwrap())
         .collect();
     assert_eq!(severities, [2, 3]);
     let (_, response) = client.collect_until_response(id);
@@ -676,7 +676,7 @@ fn records_the_baseline_after_confirmation() {
     );
     let text = fs::read_to_string(&path).unwrap();
     assert!(text.contains("OrderMgr") && !text.contains("StockMgr"), "{text}");
-    client.shut_down();
+    client.stop();
 }
 
 #[test]
@@ -716,7 +716,7 @@ fn creates_files_and_exports_dictionaries_at_the_root() {
     let response = client.request("yogolint/createFiles", json!({ "folder": uri(outside.path()) }));
     assert!(response["error"].is_object());
     assert!(!outside.path().join("yogolint.toml").exists());
-    client.shut_down();
+    client.stop();
 
     // 親に設定があれば、そこが根になる
     fs::write(&config, "").unwrap();
@@ -736,7 +736,7 @@ fn creates_files_and_exports_dictionaries_at_the_root() {
             .permissions()
             .readonly()
     );
-    client.shut_down();
+    client.stop();
 }
 
 #[test]
@@ -751,8 +751,8 @@ fn checks_each_file_with_the_deepest_folder() {
     ]);
     let mut client = Client::start(directory.path());
     let id = client.send_request("yogolint/checkWorkspace", Value::Null);
-    let (published, _) = client.collect_until_response(id);
-    assert_eq!(published.len(), 2);
+    let (published_codes, _) = client.collect_until_response(id);
+    assert_eq!(published_codes.len(), 2);
 
     // 内側のフォルダを加えると、内側のファイルはその辞書で検査し直す
     client.notify(
@@ -761,7 +761,7 @@ fn checks_each_file_with_the_deepest_folder() {
     );
     let inner_uri = uri(&directory.path().join("inner/src/lib.rs"));
     assert!(client.diagnostics(&inner_uri).is_empty());
-    client.shut_down();
+    client.stop();
 }
 
 #[test]
@@ -800,7 +800,7 @@ fn follows_added_and_removed_folders() {
         json!({ "event": { "added": [], "removed": [folder] } }),
     );
     assert!(client.diagnostics(&file_uri).is_empty());
-    client.shut_down();
+    client.stop();
 }
 
 #[test]
@@ -820,5 +820,5 @@ fn reports_invalid_config_and_keeps_running() {
     fs::write(directory.path().join("yogolint.toml"), "").unwrap();
     client.notify("workspace/didChangeWatchedFiles", json!({ "changes": [] }));
     assert_eq!(codes(&client.diagnostics(&file_uri)), ["denied-word"]);
-    client.shut_down();
+    client.stop();
 }

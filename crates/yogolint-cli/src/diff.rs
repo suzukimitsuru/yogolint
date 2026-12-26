@@ -39,7 +39,7 @@ impl ChangedLines {
             git(Path::new("."), &["rev-parse", "--show-toplevel"]).context("--diff は git のリポジトリの中で使う")?;
         let top = PathBuf::from(top.trim());
         let top = top.canonicalize().unwrap_or(top);
-        let base = git(&top, &["merge-base", reference, "HEAD"])
+        let branch_point = git(&top, &["merge-base", reference, "HEAD"])
             .with_context(|| format!("--diff の参照 {reference} と HEAD の分岐点が見つからない"))?;
         let diff = git(
             &top,
@@ -50,7 +50,7 @@ impl ChangedLines {
                 "--unified=0",
                 "--no-color",
                 "--no-ext-diff",
-                base.trim(),
+                branch_point.trim(),
             ],
         )?;
         let mut changed = ChangedLines::parse(&top, &diff);
@@ -67,19 +67,19 @@ impl ChangedLines {
     /// `git diff --unified=0` の出力から、新しい側の行の範囲を取り出す
     fn parse(top: &Path, diff: &str) -> ChangedLines {
         let mut files: HashMap<PathBuf, Option<Vec<(usize, usize)>>> = HashMap::new();
-        let mut current: Option<PathBuf> = None;
-        let mut previous = "";
+        let mut current_path: Option<PathBuf> = None;
+        let mut previous_line = "";
         for line in diff.lines() {
             // ファイル名の行は「--- 」の次の「+++ 」。追加した行の中身が「++」で始まるときと区別する
-            let header = previous.starts_with("--- ");
-            previous = line;
+            let header = previous_line.starts_with("--- ");
+            previous_line = line;
             if let Some(path) = line.strip_prefix("+++ ").filter(|_| header) {
                 // 削除したファイルは /dev/null
-                current = path.strip_prefix("b/").map(|path| top.join(path));
-                if let Some(path) = &current {
+                current_path = path.strip_prefix("b/").map(|path| top.join(path));
+                if let Some(path) = &current_path {
                     files.entry(path.clone()).or_insert_with(|| Some(Vec::new()));
                 }
-            } else if let (Some(path), Some(hunk)) = (&current, line.strip_prefix("@@ ")) {
+            } else if let (Some(path), Some(hunk)) = (&current_path, line.strip_prefix("@@ ")) {
                 // @@ -12,3 +14,5 @@ → 14 行目から 5 行。件数を省けば 1 行、0 なら削除だけ
                 let Some(new) = hunk.split(' ').find_map(|part| part.strip_prefix('+')) else {
                     continue;
@@ -115,7 +115,7 @@ impl ChangedLines {
     pub fn filter(&self, findings: Vec<FileFinding>) -> Vec<FileFinding> {
         findings
             .into_iter()
-            .filter(|item| self.contains(&item.path, item.finding.location.line))
+            .filter(|file_finding| self.contains(&file_finding.path, file_finding.finding.location.line))
             .collect()
     }
 }

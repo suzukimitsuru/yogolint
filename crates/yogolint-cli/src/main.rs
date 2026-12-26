@@ -21,7 +21,7 @@ use crate::baseline::Baseline;
 use crate::diff::ChangedLines;
 use crate::output::Summary;
 use crate::scaffold::{reference_layers, write_references};
-use crate::workspace::{Workspace, reference_dictionaries_dir, reported};
+use crate::workspace::{Workspace, reference_dictionaries_directory, reported};
 
 #[derive(Parser)]
 #[command(name = "yogolint", version, about = "定義名の語彙を用語辞書で検査する")]
@@ -125,7 +125,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             let (findings, files) = workspace.check(&paths)?;
             let findings = reported(findings);
             let (findings, baselined, stale_baseline) = match Baseline::read(&workspace.baseline_path())? {
-                Some(baseline) => baseline.apply(&workspace.base_dir, findings, &files),
+                Some(baseline) => baseline.apply(&workspace.root, findings, &files),
                 None => (findings, 0, 0),
             };
             let findings = match &changed {
@@ -163,21 +163,21 @@ fn run(cli: Cli) -> Result<ExitCode> {
             let (findings, _) = workspace.check(&[])?;
             let findings = reported(findings);
             if let Some(recorded) = recorded {
-                let (baseline, removed, unrecorded) = recorded.pruned(&workspace.base_dir, findings);
+                let (baseline, removed_count, unrecorded_count) = recorded.pruned(&workspace.root, findings);
                 baseline.write(&path)?;
                 eprintln!(
-                    "{} から、もう報告されない {removed} 件を除いた(残り {} 件)",
+                    "{} から、もう報告されない {removed_count} 件を除いた(残り {} 件)",
                     path.display(),
-                    baseline.len()
+                    baseline.finding_count()
                 );
-                if unrecorded > 0 {
-                    eprintln!("記録に無い報告が {unrecorded} 件ある。yogolint check で確かめる");
+                if unrecorded_count > 0 {
+                    eprintln!("記録に無い報告が {unrecorded_count} 件ある。yogolint check で確かめる");
                 }
                 return Ok(ExitCode::SUCCESS);
             }
-            let baseline = Baseline::from_findings(&workspace.base_dir, &findings);
+            let baseline = Baseline::from_findings(&workspace.root, &findings);
             baseline.write(&path)?;
-            eprintln!("{} に {} 件の報告を記録した", path.display(), baseline.len());
+            eprintln!("{} に {} 件の報告を記録した", path.display(), baseline.finding_count());
             Ok(ExitCode::SUCCESS)
         }
         Command::Words { paths, format, limit } => {
@@ -200,7 +200,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         }
         Command::Dicts {
             command: DictsCommand::Export { layer },
-        } => export_dicts(&reference_dictionaries_dir(cli.config.as_deref())?, &layer),
+        } => export_dicts(&reference_dictionaries_directory(cli.config.as_deref())?, &layer),
     }
 }
 

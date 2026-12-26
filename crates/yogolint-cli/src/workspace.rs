@@ -31,7 +31,7 @@ pub const REFERENCE_DICTIONARIES: &str = ".yogolint/dicts/general";
 pub const OLD_BASELINE_FILE: &str = ".yogolint-baseline.json";
 
 pub struct Workspace {
-    pub base_dir: PathBuf,
+    pub root: PathBuf,
     pub config: Config,
     pub dictionary: Dictionary,
 }
@@ -43,13 +43,13 @@ impl Workspace {
     /// CLI: 指定の設定ファイル、無ければカレントディレクトリから親をたどって見つけた根の設定
     pub fn load(config_path: Option<&Path>) -> Result<Workspace> {
         match config_path {
-            Some(path) => Workspace::from_config(read_config(path)?, parent_dir(path)),
-            None => Workspace::load_dir(&current_root()?),
+            Some(path) => Workspace::from_config(read_config(path)?, parent_directory(path)),
+            None => Workspace::load_directory(&current_root()?),
         }
     }
 
     /// 根の yogolint.toml。無ければ既定値で、そのディレクトリを基準にする
-    pub fn load_dir(directory: &Path) -> Result<Workspace> {
+    pub fn load_directory(directory: &Path) -> Result<Workspace> {
         let path = directory.join(CONFIG_FILE);
         let config = if path.is_file() {
             read_config(&path)?
@@ -59,19 +59,19 @@ impl Workspace {
         Workspace::from_config(config, directory.to_path_buf())
     }
 
-    fn from_config(config: Config, base_dir: PathBuf) -> Result<Workspace> {
-        let old_baseline = base_dir.join(OLD_BASELINE_FILE);
+    fn from_config(config: Config, root: PathBuf) -> Result<Workspace> {
+        let old_baseline = root.join(OLD_BASELINE_FILE);
         if old_baseline.is_file() {
             bail!(
                 "{} は 0.8.0 で {BASELINE_FILE} に変わった。ファイルを移す",
                 old_baseline.display()
             );
         }
-        let domain = read_domain_dictionary(&base_dir.join(DOMAIN_DICTIONARY_FILE))?;
+        let domain = read_domain_dictionary(&root.join(DOMAIN_DICTIONARY_FILE))?;
         let dictionary = Dictionary::load(&config.builtin_dictionaries, domain.as_ref())?;
         config.validate(&dictionary).map_err(anyhow::Error::msg)?;
         Ok(Workspace {
-            base_dir,
+            root,
             config,
             dictionary,
         })
@@ -86,17 +86,17 @@ impl Workspace {
     }
 
     pub fn filter(&self) -> Result<Filter> {
-        Filter::new(&self.base_dir, &self.config, &self.languages()?)
+        Filter::new(&self.root, &self.config, &self.languages()?)
     }
 
     pub fn baseline_path(&self) -> PathBuf {
-        in_directory(&self.base_dir, BASELINE_FILE)
+        in_directory(&self.root, BASELINE_FILE)
     }
 
     /// 対象ファイルを全て検査し、(報告, 検査したファイル) を返す。
     pub fn check(&self, paths: &[PathBuf]) -> Result<(Vec<FileFinding>, Vec<PathBuf>)> {
         let roots = if paths.is_empty() {
-            vec![self.base_dir.clone()]
+            vec![self.root.clone()]
         } else {
             paths.to_vec()
         };
@@ -116,7 +116,7 @@ impl Workspace {
 
     /// 対象ファイルの全ての型名を集めた検査器と、抽出した対象ファイル(言語サーバーが使う)
     pub fn linter_with_type_names(&self) -> Result<(Linter, Vec<Extracted>)> {
-        let sources = files::collect(std::slice::from_ref(&self.base_dir), &self.filter()?)?;
+        let sources = files::collect(std::slice::from_ref(&self.root), &self.filter()?)?;
         self.extract_all(&sources)
     }
 
@@ -165,17 +165,17 @@ pub fn find_root(directory: &Path) -> PathBuf {
 
 /// カレントディレクトリを含む根。報告のパスを短くするため、`.`・`..`・`../..` の形で返す
 fn current_root() -> Result<PathBuf> {
-    let current = std::env::current_dir().context("カレントディレクトリが分からない")?;
-    Ok(match root_depth(&current) {
+    let current_directory = std::env::current_dir().context("カレントディレクトリが分からない")?;
+    Ok(match root_depth(&current_directory) {
         None | Some(0) => PathBuf::from("."),
         Some(depth) => std::iter::repeat_n("..", depth).collect(),
     })
 }
 
 /// 標準辞書を書き出すディレクトリ
-pub fn reference_dictionaries_dir(config_path: Option<&Path>) -> Result<PathBuf> {
+pub fn reference_dictionaries_directory(config_path: Option<&Path>) -> Result<PathBuf> {
     let root = match config_path {
-        Some(path) => parent_dir(path),
+        Some(path) => parent_directory(path),
         None => current_root()?,
     };
     Ok(in_directory(&root, REFERENCE_DICTIONARIES))
@@ -213,7 +213,7 @@ fn read_config(path: &Path) -> Result<Config> {
     Config::from_toml(&text).with_context(|| format!("設定 {} が不正", path.display()))
 }
 
-fn parent_dir(path: &Path) -> PathBuf {
+fn parent_directory(path: &Path) -> PathBuf {
     match path.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
         _ => PathBuf::from("."),
