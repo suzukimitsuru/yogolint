@@ -1,4 +1,4 @@
-//! 検査対象ファイルの収集(.gitignore を尊重し、include / exclude / ignore-paths で絞る)。
+//! 検査対象ファイルの収集(.gitignore を尊重し、include / exclude で絞る)。
 
 use std::path::{Path, PathBuf};
 
@@ -20,7 +20,7 @@ fn glob_set(patterns: &[String]) -> Result<GlobSet> {
     Ok(builder.build()?)
 }
 
-/// 設定の言語・include・exclude・ignore-paths で、ファイルを検査するかを決める
+/// 設定の言語・include・exclude で、ファイルを検査するかを決める
 pub struct Filter {
     base: PathBuf,
     languages: Vec<Language>,
@@ -31,14 +31,12 @@ pub struct Filter {
 
 impl Filter {
     pub fn new(base_dir: &Path, config: &Config, languages: &[Language]) -> Result<Filter> {
-        let mut excluded = config.exclude.clone();
-        excluded.extend(config.ignore_paths.iter().cloned());
         Ok(Filter {
             base: base_dir.canonicalize().unwrap_or_else(|_| base_dir.to_path_buf()),
             languages: languages.to_vec(),
             include: glob_set(&config.include)?,
             has_include_patterns: !config.include.is_empty(),
-            exclude: glob_set(&excluded)?,
+            exclude: glob_set(&config.exclude)?,
         })
     }
 

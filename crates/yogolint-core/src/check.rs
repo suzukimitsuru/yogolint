@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use crate::dict::{Dictionary, Position};
 use crate::extract::{Definition, Extraction, Extractor};
 use crate::split::{Word, decompose_compound, join_numbers, split_identifier, trim_identifier};
-use crate::{Config, Finding, Kind, Language, Location, Rule, Severity};
+use crate::{Config, Finding, Kind, Language, Layer, Location, Rule, Severity};
 
 /// 抑止コメント。ESLint の利用者として慣れた `eslint-disable-next-line` を参考にした
 const DISABLE_NEXT_LINE: &str = "yogolint-disable-next-line";
@@ -177,6 +177,13 @@ impl Linter {
         }
         let trimmed = identifier[trim_start..trim_end].to_ascii_lowercase();
         if trimmed.is_empty() || self.is_ignored(&trimmed) {
+            return vec![];
+        }
+        // 使う所が宣言の近くに全て見えていれば、1文字の名前でも意味を取り違えにくい
+        let used_nearby = definition
+            .local_lines
+            .is_some_and(|lines| lines <= self.config.short_name_max_lines);
+        if used_nearby && trimmed.len() < self.config.min_word_length {
             return vec![];
         }
 
@@ -369,9 +376,18 @@ impl Linter {
             }
         }
 
-        // 2. 避ける同義語。動詞の同義語は、動詞の置き場所(関数の先頭語)でだけ検査する
+        // 2. 避ける同義語。動詞の同義語は、動詞の置き場所(関数の先頭語)でだけ検査する。
+        // ドメイン辞書に登録した語は、標準辞書の避ける同義語に当たっても許す
+        let in_domain = candidates.iter().any(|candidate| {
+            self.dictionary
+                .allowed
+                .get(candidate)
+                .is_some_and(|allowed| allowed.layer == Layer::Domain)
+        });
         for candidate in lookups {
-            if let Some(avoid) = self.dictionary.avoid.get(candidate) {
+            if let Some(avoid) = self.dictionary.avoid.get(candidate)
+                && !(in_domain && avoid.layer != Layer::Domain)
+            {
                 let verb_like = avoid.canonical_pos.iter().any(|pos| pos == "verb" || pos == "prefix");
                 if !verb_like || (kind == Kind::Function && position.first) {
                     return Verdict::Report {
@@ -802,12 +818,12 @@ layer = "domain"
 [[terms]]
 word = "order"
 pos = "noun"
-ja = "注文"
+description = "注文"
 forms = ["orders"]
 "#,
         )
         .unwrap();
-        let dictionary = Dictionary::load(&config.builtin_dictionaries.clone(), &[domain]).unwrap();
+        let dictionary = Dictionary::load(&config.builtin_dictionaries.clone(), Some(&domain)).unwrap();
         Linter::new(config, dictionary)
     }
 
@@ -825,6 +841,35 @@ forms = ["orders"]
         assert_eq!(check("fn get_order(order_id: u64) -> u64 { order_id }"), vec![]);
         assert_eq!(check("fn is_empty() -> bool { true }"), vec![]);
         assert_eq!(check("const MAX_RETRY_COUNT: u32 = 3;"), vec![]);
+    }
+
+    #[test]
+    fn domain_terms_override_builtin_avoided_words() {
+        let words = |terms: &str| {
+            let domain = DictFile::parse("domain", &format!("version = 1\nlayer = \"domain\"\n{terms}")).unwrap();
+            let config = Config::default();
+            let dictionary = Dictionary::load(&config.builtin_dictionaries.clone(), Some(&domain)).unwrap();
+            Linter::new(config, dictionary)
+                .check_source(
+                    Language::Rust,
+                    "fn check_order(dir: u8, manager: u8) {}\nstruct OrderManager;",
+                )
+                .unwrap()
+                .into_iter()
+                .map(|finding| finding.word)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(words(""), ["check", "dir", "manager"]);
+        let check = "[[terms]]\nword = \"check\"\npos = \"verb\"\n";
+        assert_eq!(words(check), ["dir", "manager"]);
+        // ドメイン辞書に自分で書いた避ける同義語は、登録した語でも報告する
+        let inspect = "[[terms]]\nword = \"inspect\"\npos = \"verb\"\navoid = [\"check\"]\n";
+        assert_eq!(words(&format!("{check}{inspect}")), ["check", "dir", "manager"]);
+        // 禁止語は、登録しても報告する
+        assert_eq!(
+            words("[[terms]]\nword = \"manager\"\npos = \"noun\"\n"),
+            ["check", "dir", "manager"]
+        );
     }
 
     #[test]
@@ -1037,7 +1082,7 @@ forms = ["orders"]
         );
         assert_eq!(check("fn load() { let i = 0; }"), vec![]);
         assert_eq!(
-            check("fn load() { let q = 0; }"),
+            check("fn load(q: u8) {}"),
             vec![("q".into(), Rule::ShortWord, Severity::Warning)]
         );
     }
@@ -1208,6 +1253,40 @@ allow = ["noun"]
     }
 
     #[test]
+    fn short_names_used_nearby_are_allowed() {
+        let short_words = |max_lines: usize, language: Language, source: &str| {
+            let config = Config {
+                short_name_max_lines: max_lines,
+                ..Config::default()
+            };
+            linter(config)
+                .check_source(language, source)
+                .unwrap()
+                .into_iter()
+                .filter(|finding| finding.rule == Rule::ShortWord)
+                .map(|finding| (finding.identifier, finding.location.line))
+                .collect::<Vec<_>>()
+        };
+        let source =
+            "fn load(a: u8) {\n    let b = 1;\n\n    use_value(b);\n    let c = 1;\n\n\n    use_value(c);\n}\n";
+        // b は3行、c は4行。関数の引数 a は呼び出す側にも見えるので、範囲に関係なく報告する
+        assert_eq!(
+            short_words(3, Language::Rust, source),
+            [("a".into(), 1), ("c".into(), 5)]
+        );
+        assert_eq!(short_words(4, Language::Rust, source), [("a".into(), 1)]);
+        assert_eq!(
+            short_words(0, Language::Rust, source),
+            [("a".into(), 1), ("b".into(), 2), ("c".into(), 5)]
+        );
+        // 複数の語の中の1文字は、範囲が狭くても報告する
+        assert_eq!(
+            short_words(3, Language::Rust, "fn load() { let value_b = 1; }"),
+            [("value_b".into(), 1)]
+        );
+    }
+
+    #[test]
     fn rust_standard_terms_are_not_avoided() {
         // drop → remove、clone → copy などと言い換えない。変化形(dropping)も同じ
         assert_eq!(
@@ -1330,7 +1409,7 @@ allow = ["noun"]
         )
         .unwrap();
         let config = Config::default();
-        let dictionary = Dictionary::load(&config.builtin_dictionaries.clone(), &[domain]).unwrap();
+        let dictionary = Dictionary::load(&config.builtin_dictionaries.clone(), Some(&domain)).unwrap();
         let findings: Vec<(String, Rule)> = Linter::new(config, dictionary)
             .check_source(
                 Language::Rust,

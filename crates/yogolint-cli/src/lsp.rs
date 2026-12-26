@@ -2,8 +2,10 @@
 //!
 //! - 文書の内容はエディタから受け取る(保存前の内容を検査する)。変更は 300ms まとめてから検査する
 //! - 設定・辞書・ベースラインは、ワークスペースのフォルダごとに読む(`--config` を指定すれば、それだけを使う)。
-//!   型名は、読んだときにフォルダの対象ファイルの全てから集める。値の名前が型名で終われば名詞とみなすため
+//!   フォルダに設定が無ければ、CLI と同じく親をたどる。型名は、読んだときにフォルダの対象ファイルの全てから集める。値の名前が型名で終われば名詞とみなすため
 //! - 設定・辞書・ベースラインが変わったら(`workspace/didChangeWatchedFiles`)、読み直して開いている全文書を検査し直す
+//! - ワークスペースにフォルダを加えたり外したりしたら(`workspace/didChangeWorkspaceFolders`)、その分を読み、
+//!   開いている全文書を検査し直す
 //! - ベースラインに記録した報告は、情報として出す(CI では報告しないが、エディタでは見えるようにする)
 //! - 位置は UTF-16 の単位で送る(LSP の既定)
 
@@ -14,17 +16,19 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, RequestId, Response};
 use lsp_types::{
-    CodeDescription, Diagnostic, DiagnosticSeverity, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
-    DidOpenTextDocumentParams, InitializeParams, MessageType, NumberOrString, Position, PublishDiagnosticsParams,
-    Range, ShowMessageParams, Uri,
+    CodeDescription, Diagnostic, DiagnosticSeverity, DidChangeTextDocumentParams, DidChangeWorkspaceFoldersParams,
+    DidCloseTextDocumentParams, DidOpenTextDocumentParams, InitializeParams, MessageType, NumberOrString, Position,
+    PublishDiagnosticsParams, Range, ShowMessageParams, Uri, WorkspaceFolder,
 };
 use serde_json::json;
 use yogolint_core::{Finding, Linter, Severity};
 
-use crate::baseline::{self, Baseline};
+use crate::baseline::Baseline;
 use crate::files::Filter;
 use crate::output::{FileFinding, message};
-use crate::workspace::{Workspace, reported};
+use crate::workspace::{
+    BASELINE_FILE, CONFIG_FILE, DOMAIN_DICTIONARY_FILE, OLD_BASELINE_FILE, Workspace, find_root, reported,
+};
 
 /// 文書の変更をまとめる時間
 const CHANGE_DELAY: Duration = Duration::from_millis(300);
@@ -39,6 +43,7 @@ pub fn run(config_path: Option<&Path>) -> Result<()> {
         "capabilities": {
             // 文書の内容を毎回全て受け取る
             "textDocumentSync": { "openClose": true, "change": 1 },
+            "workspace": { "workspaceFolders": { "supported": true, "changeNotifications": true } },
         },
         "serverInfo": { "name": "yogolint", "version": env!("CARGO_PKG_VERSION") },
     });
@@ -46,7 +51,11 @@ pub fn run(config_path: Option<&Path>) -> Result<()> {
 
     let mut server = Server::new(&connection, project_roots(&params, config_path)?);
     server.show_load_errors()?;
-    if supports_watched_files(&params) {
+    if watched_files_capability(&params, "dynamicRegistration") {
+        server.watcher = Some(Watcher {
+            supports_relative_patterns: watched_files_capability(&params, "relativePatternSupport"),
+            registration: 0,
+        });
         server.register_watchers()?;
     }
     server.main_loop()?;
@@ -56,7 +65,7 @@ pub fn run(config_path: Option<&Path>) -> Result<()> {
     Ok(())
 }
 
-/// 検査の単位: (フォルダ, 設定ファイル)。設定ファイルが None なら、フォルダの yogolint.toml(無ければ既定値)
+/// 検査の単位: (フォルダ, 設定ファイル)。設定ファイルが None なら、フォルダから親をたどって見つけた設定(無ければ既定値)
 fn project_roots(params: &InitializeParams, config_path: Option<&Path>) -> Result<Vec<(PathBuf, Option<PathBuf>)>> {
     if let Some(path) = config_path {
         let path = path
@@ -78,13 +87,13 @@ fn project_roots(params: &InitializeParams, config_path: Option<&Path>) -> Resul
         .collect())
 }
 
-fn supports_watched_files(params: &InitializeParams) -> bool {
+fn watched_files_capability(params: &InitializeParams, name: &str) -> bool {
     params
         .capabilities
         .workspace
         .as_ref()
-        .and_then(|workspace| workspace.did_change_watched_files)
-        .and_then(|watched| watched.dynamic_registration)
+        .and_then(|workspace| serde_json::to_value(workspace.did_change_watched_files).ok())
+        .and_then(|watched| watched.get(name)?.as_bool())
         .unwrap_or(false)
 }
 
@@ -109,7 +118,6 @@ struct Loaded {
     filter: Filter,
     linter: Linter,
     baseline: Option<Baseline>,
-    baseline_path: PathBuf,
 }
 
 impl Project {
@@ -127,15 +135,13 @@ impl Loaded {
     fn load(root: &Path, config_path: Option<&Path>) -> Result<Loaded> {
         let workspace = match config_path {
             Some(path) => Workspace::load(Some(path))?,
-            None => Workspace::load_dir(root)?,
+            None => Workspace::load_dir(&find_root(root))?,
         };
-        let baseline_path = workspace.baseline_path();
         Ok(Loaded {
             base_dir: workspace.base_dir.clone(),
             filter: workspace.filter()?,
             linter: workspace.linter_with_type_names()?,
-            baseline: Baseline::read(&baseline_path)?,
-            baseline_path,
+            baseline: Baseline::read(&workspace.baseline_path())?,
         })
     }
 }
@@ -147,8 +153,17 @@ struct Document {
     text: String,
 }
 
+/// 設定・辞書・ベースラインの監視の頼み方
+struct Watcher {
+    supports_relative_patterns: bool,
+    /// 頼んだ回数。フォルダが変わるたびに頼み直すので、ID を分けるのに使う
+    registration: usize,
+}
+
 struct Server<'a> {
     connection: &'a Connection,
+    /// クライアントが監視を受け付けなければ None
+    watcher: Option<Watcher>,
     projects: Vec<Project>,
     /// URI の文字列 → 文書
     documents: HashMap<String, Document>,
@@ -160,6 +175,7 @@ impl<'a> Server<'a> {
     fn new(connection: &'a Connection, roots: Vec<(PathBuf, Option<PathBuf>)>) -> Server<'a> {
         Server {
             connection,
+            watcher: None,
             projects: roots
                 .into_iter()
                 .map(|(root, config_path)| Project::load(root, config_path))
@@ -190,7 +206,7 @@ impl<'a> Server<'a> {
                     }
                     self.handle_notification(notification)?;
                 }
-                // client/registerCapability への応答
+                // client/registerCapability・client/unregisterCapability への応答
                 Ok(Message::Response(_)) => {}
                 Err(error) if error.is_timeout() => {}
                 Err(_) => return Ok(()),
@@ -241,6 +257,17 @@ impl<'a> Server<'a> {
                 }
             }
             "workspace/didChangeWatchedFiles" => self.reload()?,
+            "workspace/didChangeWorkspaceFolders" => {
+                let params: DidChangeWorkspaceFoldersParams = serde_json::from_value(notification.params)?;
+                let roots = |folders: Vec<WorkspaceFolder>| -> Vec<PathBuf> {
+                    folders
+                        .iter()
+                        .filter_map(|folder| file_path(&folder.uri))
+                        .map(|path| canonical(&path))
+                        .collect()
+                };
+                self.update_folders(&roots(params.event.removed), roots(params.event.added))?;
+            }
             _ => {}
         }
         Ok(())
@@ -258,6 +285,30 @@ impl<'a> Server<'a> {
             .map(|(root, config_path)| Project::load(root, config_path))
             .collect();
         self.show_load_errors()?;
+        self.publish_all()
+    }
+
+    /// ワークスペースから外したフォルダと、加えたフォルダを反映する
+    fn update_folders(&mut self, removed: &[PathBuf], added: Vec<PathBuf>) -> Result<()> {
+        // `--config` を指定していれば、フォルダに関わらずその設定だけを使う
+        if self.projects.iter().any(|project| project.config_path.is_some()) {
+            return Ok(());
+        }
+        self.projects.retain(|project| !removed.contains(&project.root));
+        for root in added {
+            if self.projects.iter().any(|project| project.root == root) {
+                continue;
+            }
+            let project = Project::load(root, None);
+            self.show_load_error(&project)?;
+            self.projects.push(project);
+        }
+        self.register_watchers()?;
+        self.publish_all()
+    }
+
+    /// 開いている全文書を検査して報告を送る
+    fn publish_all(&mut self) -> Result<()> {
         self.pending.clear();
         let keys: Vec<String> = self.documents.keys().cloned().collect();
         for key in keys {
@@ -311,47 +362,76 @@ impl<'a> Server<'a> {
     }
 
     fn show_load_errors(&self) -> Result<()> {
-        for project in &self.projects {
-            if let Err(error) = &project.state {
-                let params = ShowMessageParams {
-                    typ: MessageType::ERROR,
-                    message: format!("yogolint: {error}"),
-                };
-                let notification = Notification::new("window/showMessage".to_string(), params);
-                self.connection.sender.send(notification.into())?;
-            }
+        self.projects
+            .iter()
+            .try_for_each(|project| self.show_load_error(project))
+    }
+
+    fn show_load_error(&self, project: &Project) -> Result<()> {
+        if let Err(error) = &project.state {
+            let params = ShowMessageParams {
+                typ: MessageType::ERROR,
+                message: format!("yogolint: {error}"),
+            };
+            let notification = Notification::new("window/showMessage".to_string(), params);
+            self.connection.sender.send(notification.into())?;
         }
         Ok(())
     }
 
-    /// 設定・辞書(TOML)とベースラインの変更を知らせてもらう
-    fn register_watchers(&self) -> Result<()> {
-        let mut patterns = vec!["**/*.toml".to_string(), format!("**/{}", baseline::DEFAULT_FILE)];
-        for project in &self.projects {
-            if let Ok(loaded) = &project.state
-                && let Some(name) = loaded.baseline_path.file_name()
-            {
-                patterns.push(format!("**/{}", name.to_string_lossy()));
+    /// 設定・ドメイン辞書・ベースラインの変更を知らせてもらう。前に頼んだ監視があれば、取り消して頼み直す
+    fn register_watchers(&mut self) -> Result<()> {
+        let Some(watcher) = &mut self.watcher else {
+            return Ok(());
+        };
+        let supports_relative_patterns = watcher.supports_relative_patterns;
+        let registration_id = |number: usize| format!("yogolint/watch/{number}");
+        let previous = (watcher.registration > 0).then(|| registration_id(watcher.registration));
+        watcher.registration += 1;
+        let id = registration_id(watcher.registration);
+        let files = [CONFIG_FILE, DOMAIN_DICTIONARY_FILE, BASELINE_FILE, OLD_BASELINE_FILE];
+        let mut watchers: Vec<_> = files
+            .iter()
+            .map(|file| json!({ "globPattern": format!("**/{file}") }))
+            .collect();
+        // 上の glob はワークスペースのフォルダの中だけに効く。親で見つけた根は、場所を示して頼む
+        if supports_relative_patterns {
+            for project in &self.projects {
+                let root = find_root(&project.root);
+                if project.config_path.is_some() || root == project.root {
+                    continue;
+                }
+                if let Ok(base) = url::Url::from_directory_path(&root) {
+                    watchers.extend(
+                        files
+                            .iter()
+                            .map(|file| json!({ "globPattern": { "baseUri": base.as_str(), "pattern": file } })),
+                    );
+                }
             }
         }
-        patterns.sort();
-        patterns.dedup();
-        let watchers: Vec<_> = patterns
-            .into_iter()
-            .map(|pattern| json!({ "globPattern": pattern }))
-            .collect();
         let request = Request::new(
-            RequestId::from("yogolint/watch".to_string()),
+            RequestId::from(id.clone()),
             "client/registerCapability".to_string(),
             json!({
                 "registrations": [{
-                    "id": "yogolint/watch",
+                    "id": id,
                     "method": "workspace/didChangeWatchedFiles",
                     "registerOptions": { "watchers": watchers },
                 }]
             }),
         );
         self.connection.sender.send(request.into())?;
+        // 新しい監視を頼んでから前の監視を取り消し、変更を見逃さないようにする
+        if let Some(previous) = previous {
+            let request = Request::new(
+                RequestId::from(format!("{previous}/unregister")),
+                "client/unregisterCapability".to_string(),
+                // `unregisterations` は LSP の仕様どおりの綴り
+                json!({ "unregisterations": [{ "id": previous, "method": "workspace/didChangeWatchedFiles" }] }),
+            );
+            self.connection.sender.send(request.into())?;
+        }
         Ok(())
     }
 

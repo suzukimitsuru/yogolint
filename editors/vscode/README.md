@@ -3,10 +3,55 @@
 [yogolint](https://github.com/suzukimitsuru/yogolint) は、定義名(関数・型・値・定数の名前)を構成する単語を用語辞書と照合し、禁止語・避ける同義語・未知語・品詞の誤りを報告する lint です。この拡張は、開いている文書を保存前の内容で検査し、「問題」パネルと波線に出します。
 
 - 対応する言語: Rust、TypeScript(`.ts`・`.mts`・`.cts`・`.tsx`)、Python(`.py`)、Java(`.java`)
-- 検査の設定は、ワークスペースのフォルダの `yogolint.toml` を CLI と共有します。設定・辞書・ベースラインを変えれば検査し直します
+- 検査の設定(`yogolint.toml`)・ドメイン辞書(`.yogolint/dicts/domain.toml`)・ベースライン(`.yogolint/baseline.json`)は、CLI と共有します。変えれば検査し直します。CLI も使うなら、拡張と同じ版にそろえてください
 - ベースライン(`yogolint baseline`)に記録した報告は、情報として出します
 
-## 設定
+## 動作の例
+
+`src/order.ts`:
+
+```ts
+class OrderMgr {}
+function retrieveOrder() {}
+function printShukkaDate() {}
+```
+
+このファイルを開くと、名前に波線が付き、「問題」パネルに報告が出ます。
+
+![src/order.ts の報告を出した「問題」パネル](https://github.com/suzukimitsuru/yogolint/raw/HEAD/editors/vscode/images/problems.png)
+
+書式(PascalCase・camelCase)はどれも正しいのに、`OrderMgr` の mgr は禁止語、`retrieveOrder` の retrieve は避ける同義語、`printShukkaDate` の shukka は辞書にない語として報告されます。報告のコード(`denied-word` など)から、[規則の一覧](https://github.com/suzukimitsuru/yogolint#規則)を開けます。
+
+`shukka` のような業務の用語は、ドメイン辞書に登録すれば報告されなくなります。
+
+```toml
+# .yogolint/dicts/domain.toml
+version = 1
+layer = "domain"
+
+[[terms]]
+word = "shukka"
+pos = "noun"
+description = "出荷"
+```
+
+## yogolint.toml の設定
+
+ワークスペースのフォルダに `yogolint.toml` を置くと、検査の設定を変えられます。フォルダに `yogolint.toml` も `.yogolint/` も無ければ、親のフォルダをたどって探します。どこにも無ければ既定の設定で、対応する全ての言語のファイルを検査します。
+
+```toml
+# yogolint.toml
+languages = ["typescript"]            # 検査する言語。既定は対応する全ての言語
+include = ["src/**"]                  # 検査するファイル。yogolint.toml のあるフォルダからの相対パス
+exclude = ["**/generated/**"]         # 検査しないファイル
+
+[rules]
+unknown-word = "error"                # 規則ごとの重大度(error / warning / info / none)
+```
+
+`languages`・`include`・`exclude` から外れるファイルは、開いても検査しません。設定や辞書を保存すれば、開いている文書を検査し直します。全ての項目は、[yogolint の README の「設定 yogolint.toml」](https://github.com/suzukimitsuru/yogolint#設定-yogolinttoml)にあります。
+
+## VSCode の設定
 
 | 設定 | 既定値 | 働き |
 | --- | --- | --- |

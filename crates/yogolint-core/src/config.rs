@@ -30,16 +30,15 @@ pub struct Config {
     pub kinds: Vec<Kind>,
     /// 埋め込み辞書のうち使う層
     pub builtin_dictionaries: Vec<Layer>,
-    /// 追加の辞書 TOML(設定ファイルからの相対パス)
-    pub dictionaries: Vec<String>,
     /// 規則ごとの設定(重大度と、品詞の規則が認める品詞)
     pub rules: Rules,
     pub allow_compound_words: bool,
     pub min_word_length: usize,
     pub allow_single_letter: Vec<String>,
+    /// 1文字の名前を許す範囲。クロージャの引数とローカル変数を、宣言した行から最後に使う行までが
+    /// この行数以内なら報告しない。0 なら全て報告する
+    pub short_name_max_lines: usize,
     pub ignore_words: Vec<String>,
-    pub ignore_paths: Vec<String>,
-    pub baseline: Option<String>,
 }
 
 impl Default for Config {
@@ -57,21 +56,22 @@ impl Default for Config {
                 Layer::English,
                 Layer::Tech,
             ],
-            dictionaries: vec![],
             rules: Rules::default(),
             allow_compound_words: false,
             min_word_length: 2,
             allow_single_letter: ["i", "j", "k", "n", "x", "y"].map(String::from).to_vec(),
+            short_name_max_lines: 3,
             ignore_words: vec![],
-            ignore_paths: vec![],
-            baseline: None,
         }
     }
 }
 
 impl Config {
     pub fn from_toml(text: &str) -> Result<Config, toml::de::Error> {
-        toml::from_str(text)
+        toml::from_str(text).map_err(|error| match removed_key_message(text) {
+            Some(message) => de::Error::custom(message),
+            None => error,
+        })
     }
 
     /// 辞書と突き合わせて確かめる。`context-words` の語は、辞書で `context-word = true` の禁止語であること
@@ -91,6 +91,26 @@ impl Config {
         }
         Ok(())
     }
+}
+
+/// 0.8.0 でやめた項目が残っていれば、直し方
+fn removed_key_message(text: &str) -> Option<&'static str> {
+    let table: toml::Table = toml::from_str(text).ok()?;
+    [
+        (
+            "dictionaries",
+            "`dictionaries` は 0.8.0 でやめた。ドメイン辞書を .yogolint/dicts/domain.toml に移し、`dictionaries` の行を消す。\
+             標準辞書の層を差し替えていたなら、変えた項目だけをドメイン辞書に写す",
+        ),
+        (
+            "baseline",
+            "`baseline` は 0.8.0 でやめた。ベースラインのファイルを .yogolint/baseline.json に移し、`baseline` の行を消す",
+        ),
+        ("ignore-paths", "`ignore-paths` は 0.8.0 でやめた。同じ働きの `exclude` に書く"),
+    ]
+    .into_iter()
+    .find(|(key, _)| table.contains_key(*key))
+    .map(|(_, message)| message)
 }
 
 /// `[rules]`: 規則ごとの設定。省いた規則は既定の重大度で報告する。
@@ -277,12 +297,10 @@ include = ["src/**"]
 exclude = ["**/generated/**"]
 kinds = ["function", "type", "value", "constant"]
 builtin-dictionaries = ["verbs", "nouns", "abbrev", "deny"]
-dictionaries = ["dicts/domain.toml"]
 allow-compound-words = false
 min-word-length = 2
 allow-single-letter = ["i", "j", "k", "n", "x", "y"]
 ignore-words = []
-baseline = ".yogolint-baseline.json"
 
 [rules]
 unknown-word = "error"
@@ -299,7 +317,6 @@ allow = ["noun"]
         )
         .unwrap();
         let rules = &config.rules;
-        assert_eq!(config.dictionaries, ["dicts/domain.toml"]);
         assert_eq!(rules.severity(Rule::UnknownWord, Severity::None), Severity::Error);
         assert_eq!(
             rules.severity(Rule::FunctionNounVerbOrder, Severity::Error),
@@ -344,10 +361,22 @@ allow = ["noun"]
         assert_eq!(config.rules.severity(Rule::DeniedWord, Severity::Info), Severity::Error);
         assert!(Config::from_toml("[rules.denied-word]\ncontext-word = [\"flag\"]").is_err());
         // 辞書で context-word = true の語だけを書ける
-        let dictionary = crate::Dictionary::load(&Layer::ALL, &[]).unwrap();
+        let dictionary = crate::Dictionary::load(&Layer::ALL, None).unwrap();
         assert!(config.validate(&dictionary).is_ok());
         let wrong = Config::from_toml("[rules.denied-word]\ncontext-words = [\"data\"]").unwrap();
         assert!(wrong.validate(&dictionary).unwrap_err().contains("data"));
+    }
+
+    #[test]
+    fn removed_keys_show_how_to_fix() {
+        for (text, expected) in [
+            ("dictionaries = [\"dicts/domain.toml\"]", ".yogolint/dicts/domain.toml"),
+            ("baseline = \"baseline.json\"", ".yogolint/baseline.json"),
+            ("ignore-paths = [\"out/**\"]", "`exclude`"),
+        ] {
+            let message = Config::from_toml(text).unwrap_err().to_string();
+            assert!(message.contains(expected), "{message}");
+        }
     }
 
     #[test]

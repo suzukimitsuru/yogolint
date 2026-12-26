@@ -320,6 +320,9 @@ pub struct Definition {
     /// Java の注釈の型(`@interface`)か。注釈は宣言に付ける指示や条件で、動詞や前置詞で書く
     /// (JDK の `@Override`・`@SuppressWarnings`、Gson の `@Since`)ので、品詞位置の検査から外す
     pub is_annotation: bool,
+    /// 1文字の名前のクロージャの引数・ローカル変数で、宣言した行から最後に使う行までの行数。
+    /// 他の名前は None
+    pub local_lines: Option<usize>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -412,6 +415,10 @@ impl Extractor {
                 is_annotation: node
                     .parent()
                     .is_some_and(|parent| parent.kind() == "annotation_type_declaration"),
+                local_lines: (name.trim_matches('_').len() == 1 && matches!(kind, Kind::Value | Kind::Constant))
+                    .then(|| local_scope(node))
+                    .flatten()
+                    .map(|scope| last_used_row(node, scope, source) - node.start_position().row + 1),
             };
             let pattern = found_match.pattern_index;
             let scope = self.language.definition_scope(node);
@@ -762,6 +769,152 @@ const BUILTIN_FIXTURES: &[&str] = &[
 
 /// `#[test]`・`#[tokio::test]`・`#[test_case(..)]` のように、属性の最後の名前が test で始まるか。
 /// `#[cfg(test)]` は含めない。
+/// クロージャの引数・ローカル変数の有効範囲の節点。外から見える名前(関数の引数・フィールド・大域の名前)は None
+fn local_scope(name: Node) -> Option<Node> {
+    let mut child = name;
+    while let Some(node) = child.parent() {
+        let in_body = || {
+            node.child_by_field_name("body")
+                .is_some_and(|body| body.id() == child.id())
+        };
+        match node.kind() {
+            // Python はブロックごとの有効範囲を持たない
+            "block" if node.parent().is_some_and(|parent| is_python_statement(parent.kind())) => {}
+            // TypeScript の namespace の中の名前は外から見える
+            "statement_block"
+                if node
+                    .parent()
+                    .is_some_and(|parent| matches!(parent.kind(), "internal_module" | "module")) =>
+            {
+                return None;
+            }
+            "block"
+            | "statement_block"
+            | "constructor_body"
+            | "for_expression"
+            | "for_in_statement"
+            | "enhanced_for_statement"
+            | "if_expression"
+            | "while_expression"
+            | "match_arm"
+            | "catch_clause"
+            | "try_with_resources_statement"
+            | "switch_body"
+            | "switch_block"
+            | "list_comprehension"
+            | "set_comprehension"
+            | "dictionary_comprehension"
+            | "generator_expression" => return Some(node),
+            // Python の for 文は、囲む関数を有効範囲とする
+            "for_statement" if node.child_by_field_name("left").is_none() => return Some(node),
+            // 名前を付けて定義した関数(`const load = (c) => {}`)の引数は、関数の引数と同じに扱う
+            "arrow_function" | "function_expression" | "generator_function" => {
+                let is_named = node
+                    .parent()
+                    .is_some_and(|parent| matches!(parent.kind(), "variable_declarator" | "public_field_definition"));
+                return (in_body() || !is_named).then_some(node);
+            }
+            "closure_expression" | "lambda" | "lambda_expression" => return Some(node),
+            // Python のインスタンス属性(`self.total = 0`)
+            "attribute" => return None,
+            // Python のローカル変数。他の言語は、先に本体のブロックに当たる
+            "function_definition" => return in_body().then_some(node),
+            // 関数の引数、型の中の名前、フィールド、大域の名前
+            "function_item"
+            | "function_signature_item"
+            | "function_declaration"
+            | "generator_function_declaration"
+            | "function_signature"
+            | "function_type"
+            | "constructor_type"
+            | "method_definition"
+            | "method_signature"
+            | "abstract_method_signature"
+            | "call_signature"
+            | "construct_signature"
+            | "method_declaration"
+            | "constructor_declaration"
+            | "record_declaration"
+            | "class_definition"
+            | "class_body"
+            | "interface_body"
+            | "enum_body"
+            | "enum_variant_list"
+            | "annotation_type_body"
+            | "field_declaration_list"
+            | "declaration_list"
+            | "object_type" => return None,
+            _ => {}
+        }
+        child = node;
+    }
+    None
+}
+
+/// Python の、ブロックを持つ文か(他の言語の `block` と節点の名前が同じなので、親の種類で見分ける)
+fn is_python_statement(kind: &str) -> bool {
+    matches!(
+        kind,
+        "function_definition"
+            | "class_definition"
+            | "if_statement"
+            | "elif_clause"
+            | "else_clause"
+            | "for_statement"
+            | "while_statement"
+            | "with_statement"
+            | "try_statement"
+            | "except_clause"
+            | "except_group_clause"
+            | "finally_clause"
+            | "case_clause"
+    )
+}
+
+/// 有効範囲の中で、同じ名前を最後に使う行。内側で同じ名前を宣言し直した所も使う所に数える
+fn last_used_row(name: Node, scope: Node, source: &str) -> usize {
+    let text = &source[name.byte_range()];
+    let mut last = name.start_position().row;
+    let mut nodes = vec![scope];
+    while let Some(node) = nodes.pop() {
+        if node.end_position().row <= last {
+            continue;
+        }
+        let is_used = match node.kind() {
+            "identifier" | "shorthand_property_identifier" => {
+                &source[node.byte_range()] == text && !is_member_name(node)
+            }
+            // Rust の書式の文字列の中の名前(`println!("{a}")`)
+            "string_content" => {
+                let content = &source[node.byte_range()];
+                [format!("{{{text}}}"), format!("{{{text}:")]
+                    .iter()
+                    .any(|argument| content.contains(argument))
+            }
+            _ => false,
+        };
+        if is_used {
+            last = node.end_position().row;
+        }
+        let mut cursor = node.walk();
+        nodes.extend(node.children(&mut cursor));
+    }
+    last
+}
+
+/// 値の属性の名前(`order.a`)か、呼び出しの引数の名前(`load(a=1)`)か。変数を使う所ではない
+fn is_member_name(node: Node) -> bool {
+    node.parent().is_some_and(|parent| {
+        let field = match parent.kind() {
+            "attribute" => "attribute",
+            "field_access" => "field",
+            "keyword_argument" | "method_invocation" => "name",
+            _ => return false,
+        };
+        parent.child_by_field_name(field) == Some(node)
+    })
+}
+
 fn is_test_attribute(text: &str) -> bool {
     let inner = text.trim().trim_start_matches("#[").trim_end_matches(']');
     let path = inner.split(['(', '=', ' ']).next().unwrap_or_default();
@@ -793,6 +946,111 @@ fn first_error(node: Node) -> Option<(usize, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_lines_count_to_the_last_use() {
+        let lines = |language: Language, source: &str| {
+            Extractor::new(language)
+                .unwrap()
+                .extract(source)
+                .definitions
+                .into_iter()
+                .filter(|definition| definition.name.len() == 1)
+                .map(|definition| (definition.name, definition.local_lines))
+                .collect::<Vec<_>>()
+        };
+        let expect = |language, source, expected: &[(&str, Option<usize>)]| {
+            let expected: Vec<_> = expected
+                .iter()
+                .map(|(name, lines)| (name.to_string(), *lines))
+                .collect();
+            assert_eq!(lines(language, source), expected, "{source}");
+        };
+        let rust = Language::Rust;
+        expect(
+            rust,
+            "fn f(a: u8) {\n let b = a;\n g(|c| c + 1);\n for d in b {\n  g(d)\n }\n}",
+            &[("f", None), ("a", None), ("b", Some(3)), ("c", Some(1)), ("d", Some(2))],
+        );
+        // 閉じ括弧の位置は数えない。書式の文字列の中の名前と、マクロの引数は数える
+        expect(
+            rust,
+            "fn load() {\n let a = 1;\n\n println!(\"{a}\");\n let b = 1;\n\n\n assert!(b);\n\n}",
+            &[("a", Some(3)), ("b", Some(4))],
+        );
+        expect(
+            rust,
+            "struct S { a: u8 }\nenum E { B }\nconst C: u8 = 1;\ntrait Load { fn load(d: u8); }",
+            &[
+                ("S", None),
+                ("a", None),
+                ("E", None),
+                ("B", None),
+                ("C", None),
+                ("d", None),
+            ],
+        );
+        expect(rust, "fn load() { if let a = g() { g(a) } }", &[("a", Some(1))]);
+
+        let typescript = Language::TypeScript;
+        expect(
+            typescript,
+            "const a = 1;\nlist.map((b) => b);\nlist.map(c => {\n const d = c;\n return { d };\n});",
+            &[("a", None), ("b", Some(1)), ("c", Some(2)), ("d", Some(2))],
+        );
+        // 名前を付けた関数の引数と、型の中の名前は外から見える
+        expect(
+            typescript,
+            "const load = (a: number) => a;\nfunction save(b: number) { type T = { c: number; d(e: number): void }; }",
+            &[
+                ("a", None),
+                ("b", None),
+                ("T", None),
+                ("c", None),
+                ("d", None),
+                ("e", None),
+            ],
+        );
+        expect(
+            typescript,
+            "namespace Order { export const a = 1; }\ntry { load(); } catch (e) { save(e); }",
+            &[("a", None), ("e", Some(1))],
+        );
+
+        let python = Language::Python;
+        expect(
+            python,
+            "a = 1\nclass Order:\n    b = 1\n    def load(self, c):\n        if c:\n            d = c\n\n        self.e = d\n        return [f for f in c]\n",
+            &[
+                ("a", None),
+                ("b", None),
+                ("c", None),
+                ("d", Some(3)),
+                ("e", None),
+                ("f", Some(1)),
+            ],
+        );
+        // 属性の名前と、呼び出しの引数の名前は使う所に数えない
+        expect(
+            python,
+            "def load():\n    a = 1\n    save(a)\n\n    order.a = save(a=1)\n    g(lambda v: v)\n",
+            &[("a", Some(2)), ("v", Some(1))],
+        );
+
+        expect(
+            Language::Java,
+            "class Order {\n int a;\n void load(int b) {\n  int c = b;\n  list.forEach(d -> save(d));\n  for (int e : list) {\n   save(e);\n  }\n  try { save(c); } catch (Error f) { }\n }\n}\nrecord Item(int g) {}",
+            &[
+                ("a", None),
+                ("b", None),
+                ("c", Some(6)),
+                ("d", Some(1)),
+                ("e", Some(2)),
+                ("f", Some(1)),
+                ("g", None),
+            ],
+        );
+    }
 
     fn names(source: &str) -> Vec<(String, Kind)> {
         let mut extractor = Extractor::new(Language::Rust).unwrap();

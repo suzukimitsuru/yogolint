@@ -1,31 +1,6 @@
 import * as assert from "assert";
 import * as vscode from "vscode";
-
-const WAIT_MS = 30_000;
-
-function reported(uri: vscode.Uri): vscode.Diagnostic[] {
-  return vscode.languages.getDiagnostics(uri).filter((diagnostic) => diagnostic.source === "yogolint");
-}
-
-function code(diagnostic: vscode.Diagnostic): string {
-  const value = diagnostic.code;
-  return String(typeof value === "object" ? value.value : value);
-}
-
-/** 報告が条件に合うまで待つ */
-async function waitFor(uri: vscode.Uri, matches: (diagnostics: vscode.Diagnostic[]) => boolean): Promise<vscode.Diagnostic[]> {
-  const deadline = Date.now() + WAIT_MS;
-  for (;;) {
-    const diagnostics = reported(uri);
-    if (matches(diagnostics)) {
-      return diagnostics;
-    }
-    if (Date.now() > deadline) {
-      throw new Error(`報告が条件に合わない: ${JSON.stringify(diagnostics.map((diagnostic) => diagnostic.message))}`);
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-}
+import { code, waitFor } from "./reports";
 
 async function edit(change: (edit: vscode.WorkspaceEdit) => void): Promise<void> {
   const workspaceEdit = new vscode.WorkspaceEdit();
@@ -81,6 +56,19 @@ suite("yogolint", () => {
     assert.deepStrictEqual(diagnostics.map(code), ["unknown-word"]);
     const { start, end } = diagnostics[0].range;
     assert.deepStrictEqual([start.line, start.character, end.line, end.character], [2, 11, 2, 14]);
+  });
+
+  test("ドメイン辞書を作り、消すと、検査し直す", async () => {
+    const view = vscode.Uri.joinPath(folder(), "src", "view.tsx");
+    await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(view));
+    await waitFor(view, (found) => found.length === 1);
+    const dictionary = vscode.Uri.joinPath(folder(), ".yogolint", "dicts", "domain.toml");
+    const text = 'version = 1\nlayer = "domain"\n\n[[terms]]\nword = "mgr"\npos = "noun"\ndescription = "試験"\n';
+    await vscode.workspace.fs.writeFile(dictionary, new TextEncoder().encode(text));
+    // 標準辞書の禁止語 manager の異表記 mgr は型名だけの禁止なので、値の mgr は登録すれば報告しない
+    await waitFor(view, (found) => found.length === 0);
+    await vscode.workspace.fs.delete(dictionary);
+    await waitFor(view, (found) => found.length === 1);
   });
 
   test("無効にすると報告を消し、有効に戻すと検査し直す", async () => {

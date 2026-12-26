@@ -69,7 +69,7 @@ impl Client {
                 "rootUri": root_uri,
                 "workspaceFolders": [{ "uri": root_uri, "name": "test" }],
                 "capabilities": {
-                    "workspace": { "didChangeWatchedFiles": { "dynamicRegistration": true } }
+                    "workspace": { "didChangeWatchedFiles": { "dynamicRegistration": true, "relativePatternSupport": true } }
                 },
             }),
         );
@@ -305,12 +305,13 @@ fn reloads_dictionaries_and_skips_excluded_files() {
 
     fs::write(
         directory.path().join("yogolint.toml"),
-        "exclude = [\"**/generated/**\"]\ndictionaries = [\"domain.toml\"]\n",
+        "exclude = [\"**/generated/**\"]\n",
     )
     .unwrap();
+    fs::create_dir_all(directory.path().join(".yogolint/dicts")).unwrap();
     fs::write(
-        directory.path().join("domain.toml"),
-        "version = 1\nlayer = \"domain\"\n[[terms]]\nword = \"kingaku\"\npos = \"noun\"\nja = \"金額\"\n",
+        directory.path().join(".yogolint/dicts/domain.toml"),
+        "version = 1\nlayer = \"domain\"\n[[terms]]\nword = \"kingaku\"\npos = \"noun\"\ndescription = \"金額\"\n",
     )
     .unwrap();
     client.notify(
@@ -321,6 +322,71 @@ fn reloads_dictionaries_and_skips_excluded_files() {
 
     client.open(&generated_uri, "fn load(shukka: u32) {}\n");
     assert!(client.diagnostics(&generated_uri).is_empty());
+    client.shut_down();
+}
+
+#[test]
+fn uses_root_in_parent_directories() {
+    let directory = project(&[
+        (
+            ".yogolint/dicts/domain.toml",
+            "version = 1\nlayer = \"domain\"\n[[terms]]\nword = \"kingaku\"\npos = \"noun\"\n",
+        ),
+        ("app/src/lib.rs", ""),
+    ]);
+    let file_uri = uri(&directory.path().join("app/src/lib.rs"));
+    // 下位のフォルダを開く
+    let mut client = Client::start(&directory.path().join("app"));
+    let registration = client.wait(|message| message["method"] == "client/registerCapability");
+    let watchers = registration["params"]["registrations"][0]["registerOptions"]["watchers"].to_string();
+    // 開いたフォルダの外にある根のファイルも監視する
+    assert!(
+        watchers.contains("baseUri") && watchers.contains("\"yogolint.toml\""),
+        "{watchers}"
+    );
+    client.open(&file_uri, "fn load(kingaku: u32, shukka: u32) {}\n");
+    let diagnostics = client.diagnostics(&file_uri);
+    assert_eq!(diagnostics.len(), 1);
+    assert!(diagnostics[0]["message"].as_str().unwrap().contains("shukka"));
+    client.shut_down();
+}
+
+#[test]
+fn follows_added_and_removed_folders() {
+    let first = project(&[("src/lib.rs", "")]);
+    let second = project(&[
+        (
+            ".yogolint/dicts/domain.toml",
+            "version = 1\nlayer = \"domain\"\n[[terms]]\nword = \"kingaku\"\npos = \"noun\"\n",
+        ),
+        ("src/lib.rs", ""),
+    ]);
+    let file_uri = uri(&second.path().join("src/lib.rs"));
+    let folder = json!({ "uri": uri(second.path()), "name": "second" });
+    let mut client = Client::start(first.path());
+    client.open(&file_uri, "fn load(kingaku: u32, shukka: u32) {}\n");
+    // ワークスペースの外の文書は検査しない
+    assert!(client.diagnostics(&file_uri).is_empty());
+
+    client.notify(
+        "workspace/didChangeWorkspaceFolders",
+        json!({ "event": { "added": [folder], "removed": [] } }),
+    );
+    // 監視を頼み直し、前の監視を取り消す
+    let registration = client.wait(|message| message["method"] == "client/registerCapability");
+    let id = registration["params"]["registrations"][0]["id"].clone();
+    let removal = client.wait(|message| message["method"] == "client/unregisterCapability");
+    assert_ne!(removal["params"]["unregisterations"][0]["id"], id);
+    // 加えたフォルダの辞書で検査する
+    let diagnostics = client.diagnostics(&file_uri);
+    assert_eq!(diagnostics.len(), 1);
+    assert!(diagnostics[0]["message"].as_str().unwrap().contains("shukka"));
+
+    client.notify(
+        "workspace/didChangeWorkspaceFolders",
+        json!({ "event": { "added": [], "removed": [folder] } }),
+    );
+    assert!(client.diagnostics(&file_uri).is_empty());
     client.shut_down();
 }
 

@@ -37,7 +37,7 @@ pub struct Summary {
     pub infos: usize,
     /// ベースラインに記録してあるので除いた件数
     pub baselined: usize,
-    /// ベースラインに記録してあるが、もう報告されない件数(`yogolint baseline` で記録し直せる)
+    /// ベースラインに記録してあるが、もう報告されない件数(`yogolint baseline --prune` で除ける)
     pub stale_baseline: usize,
 }
 
@@ -114,7 +114,7 @@ pub fn print_summary(summary: &Summary) {
     );
     if summary.stale_baseline > 0 {
         eprintln!(
-            "ベースラインに記録した {} 件は、もう報告されない。`yogolint baseline` で記録し直せる",
+            "ベースラインに記録した {} 件は、もう報告されない。`yogolint baseline --prune` で除ける",
             summary.stale_baseline
         );
     }
@@ -181,10 +181,12 @@ pub fn print_words_text(counts: &[WordCount]) {
     eprintln!("{} 語", counts.len());
 }
 
-/// ドメイン辞書の下書きを TOML で出す。品詞は名詞と仮置きし、訳語は空にする
+/// ドメイン辞書の下書きを TOML で出す。品詞は名詞と仮置きし、説明は空にする
 pub fn print_words_toml(counts: &[WordCount]) {
     println!("# yogolint words --format toml で作ったドメイン辞書の下書き。");
-    println!("# 略語・誤字の行は消し(展開すべき略語は abbrev 層の avoid へ)、品詞(pos)と訳語(ja)を確かめてから使う。");
+    println!(
+        "# 略語・誤字の行は消し(展開すべき略語は abbrev 層の avoid へ)、品詞(pos)と説明(description)を確かめてから、.yogolint/dicts/domain.toml に写す。"
+    );
     println!("version = 1");
     println!("layer = \"domain\"");
     for count in counts {
@@ -199,7 +201,7 @@ pub fn print_words_toml(counts: &[WordCount]) {
         println!("[[terms]]");
         println!("word = \"{}\"", count.word);
         println!("pos = \"noun\"");
-        println!("ja = \"\"");
+        println!("description = \"\"");
     }
     eprintln!("{} 語", counts.len());
 }

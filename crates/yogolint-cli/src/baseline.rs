@@ -13,8 +13,6 @@ use yogolint_core::Rule;
 
 use crate::output::{FileFinding, display_path};
 
-/// 設定に `baseline` が無いときのファイル名(設定ファイルのあるディレクトリからの相対パス)
-pub const DEFAULT_FILE: &str = ".yogolint-baseline.json";
 const VERSION: u32 = 1;
 
 #[derive(Serialize, Deserialize)]
@@ -99,6 +97,9 @@ impl Baseline {
     }
 
     pub fn write(&self, path: &Path) -> Result<()> {
+        if let Some(directory) = path.parent() {
+            fs::create_dir_all(directory).with_context(|| format!("{} を作れない", directory.display()))?;
+        }
         let text = serde_json::to_string_pretty(self)? + "\n";
         fs::write(path, text).with_context(|| format!("ベースライン {} に書けない", path.display()))
     }
@@ -124,6 +125,15 @@ impl Baseline {
             .map(|(_, count)| count)
             .sum();
         (kept, recorded.len(), stale)
+    }
+
+    /// もう報告されない記録を除く。新しい報告は加えない。(除いた件数, 記録に無い報告の件数) を返す。
+    /// `findings` は、設定の対象を全て検査した報告
+    pub fn prune(&mut self, base_dir: &Path, findings: Vec<FileFinding>) -> (usize, usize) {
+        let recorded_count = self.len();
+        let (kept, recorded, _) = self.match_findings(base_dir, findings);
+        *self = Baseline::from_findings(base_dir, &recorded);
+        (recorded_count - self.len(), kept.len())
     }
 
     /// 報告を (記録に無い報告, 記録にある報告) に分ける。言語サーバーが、記録にある報告を情報として出すのに使う
