@@ -9,6 +9,8 @@
 //! - 未知語の一覧は、全てのファイルから数えて返す(要求 `yogolint/unknownWords`)。「問題」パネルの報告は変えない
 //! - ベースラインは、加える件数と除く件数を先に返し(要求 `yogolint/baselineChanges`)、その件数を添えて頼まれたら書く
 //!   (要求 `yogolint/recordBaseline`)。CI と同じ結果になるよう、保存してあるファイルから作る
+//! - 設定とドメイン辞書のひな形を作り(要求 `yogolint/createFiles`)、標準辞書を参照用に書き出す
+//!   (要求 `yogolint/exportDictionaries`)。場所は、CLI と同じ根
 //! - ワークスペースにフォルダを加えたり外したりしたら(`workspace/didChangeWorkspaceFolders`)、その分を読み、
 //!   開いている全文書を検査し直す
 //! - 未知語の報告には、ドメイン辞書に加えるクイックフィックスを出す(`textDocument/codeAction`)。項目の文と
@@ -29,6 +31,7 @@ use lsp_types::{
     DidOpenTextDocumentParams, InitializeParams, MessageType, NumberOrString, Position, PublishDiagnosticsParams,
     Range, ShowMessageParams, Uri, WorkspaceFolder,
 };
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use yogolint_core::extract::Extraction;
@@ -37,8 +40,10 @@ use yogolint_core::{Finding, Language, Linter, Rule, Severity};
 use crate::baseline::Baseline;
 use crate::files::Filter;
 use crate::output::{FileFinding, Summary, message, summary_text};
+use crate::scaffold::{DOMAIN_DICTIONARY_HEADER, create_files, reference_layers, write_references};
 use crate::workspace::{
-    BASELINE_FILE, CONFIG_FILE, DOMAIN_DICTIONARY_FILE, Extracted, OLD_BASELINE_FILE, Workspace, find_root, reported,
+    BASELINE_FILE, CONFIG_FILE, DOMAIN_DICTIONARY_FILE, Extracted, OLD_BASELINE_FILE, REFERENCE_DICTIONARIES,
+    Workspace, find_root, reported,
 };
 
 /// 文書の変更をまとめる時間
@@ -123,6 +128,33 @@ fn watched_files_capability(params: &InitializeParams, name: &str) -> bool {
 
 fn file_path(uri: &Uri) -> Option<PathBuf> {
     url::Url::parse(uri.as_str()).ok()?.to_file_path().ok()
+}
+
+/// `path` の親のうち、リンクをたどった後が `directory` の物。無ければ `directory`。
+/// 途中にシンボリックリンクがあるとき、リンクをたどった後のパスをクライアントに返すと、エディタが同じファイルを
+/// 別の文書として開き、保存していない変更が食い違う
+fn client_ancestor(path: &Path, directory: &Path) -> PathBuf {
+    path.ancestors()
+        .find(|ancestor| canonical(ancestor) == *directory)
+        .unwrap_or(directory)
+        .to_path_buf()
+}
+
+fn file_url(path: &Path) -> Result<String> {
+    url::Url::from_file_path(path)
+        .map(String::from)
+        .map_err(|()| anyhow::anyhow!("{} を URI にできない", path.display()))
+}
+
+/// 要求の引数を読んで処理し、結果か誤りの応答にする
+fn respond<P: DeserializeOwned>(request: Request, handle: impl FnOnce(P) -> Result<Value>) -> Response {
+    match serde_json::from_value(request.params) {
+        Ok(params) => match handle(params) {
+            Ok(result) => Response::new_ok(request.id, result),
+            Err(error) => Response::new_err(request.id, ErrorCode::RequestFailed as i32, format!("{error:#}")),
+        },
+        Err(error) => Response::new_err(request.id, ErrorCode::InvalidParams as i32, error.to_string()),
+    }
 }
 
 fn canonical(path: &Path) -> PathBuf {
@@ -257,6 +289,12 @@ struct BaselineChange {
 }
 
 #[derive(Deserialize)]
+struct FolderParams {
+    /// ワークスペースのフォルダの URI
+    folder: Uri,
+}
+
+#[derive(Deserialize)]
 struct RecordBaselineParams {
     /// `yogolint/baselineChanges` が返した値
     #[serde(flatten)]
@@ -349,13 +387,24 @@ impl<'a> Server<'a> {
                 }) }),
                 )
             }
-            "yogolint/recordBaseline" => match serde_json::from_value(request.params) {
-                Ok(params) => match self.record_baseline(params) {
-                    Ok(message) => Response::new_ok(request.id, json!({ "message": message })),
-                    Err(error) => Response::new_err(request.id, ErrorCode::RequestFailed as i32, format!("{error:#}")),
-                },
-                Err(error) => Response::new_err(request.id, ErrorCode::InvalidParams as i32, error.to_string()),
-            },
+            "yogolint/recordBaseline" => respond(request, |params| {
+                Ok(json!({ "message": self.record_baseline(params)? }))
+            }),
+            "yogolint/createFiles" => respond(request, |params: FolderParams| {
+                let root = self.root_of(&params.folder)?;
+                let created = create_files(&root)?;
+                self.reload()?;
+                Ok(json!({
+                    "created": created,
+                    "config": file_url(&root.join(CONFIG_FILE))?,
+                    "dictionary": file_url(&root.join(DOMAIN_DICTIONARY_FILE))?,
+                }))
+            }),
+            "yogolint/exportDictionaries" => respond(request, |params: FolderParams| {
+                let directory = self.root_of(&params.folder)?.join(REFERENCE_DICTIONARIES);
+                let paths = write_references(&directory, &reference_layers())?;
+                Ok(json!({ "directory": file_url(&directory)?, "count": paths.len() }))
+            }),
             _ => return self.reply_unsupported(request),
         };
         self.connection.sender.send(response.into())?;
@@ -366,14 +415,21 @@ impl<'a> Server<'a> {
     fn domain_dictionary_url(&self, uri: &Uri) -> Option<url::Url> {
         let path = file_path(uri)?;
         let project = &self.projects[self.project_index(&canonical(&path))?];
-        let base_dir = &project.state.as_ref().ok()?.base_dir;
-        // 途中にシンボリックリンクがあれば、クライアントの使うパスで返す。リンクをたどった後のパスを返すと、
-        // エディタが同じ辞書を別の文書として開き、保存していない変更が食い違う
-        let base_dir = path
-            .ancestors()
-            .find(|ancestor| canonical(ancestor) == *base_dir)
-            .unwrap_or(base_dir);
+        let base_dir = client_ancestor(&path, &project.state.as_ref().ok()?.base_dir);
         url::Url::from_file_path(base_dir.join(DOMAIN_DICTIONARY_FILE)).ok()
+    }
+
+    /// ワークスペースのフォルダの根を、クライアントが使うパスで返す。設定が読めなくても答える
+    fn root_of(&self, folder: &Uri) -> Result<PathBuf> {
+        // `--config` を指定していれば、フォルダに関わらず、その設定のあるフォルダ
+        if let Some(project) = self.projects.iter().find(|project| project.config_path.is_some()) {
+            return Ok(project.root.clone());
+        }
+        let path = file_path(folder).context("ファイルのフォルダではない")?;
+        let root = canonical(&path);
+        let is_open = self.projects.iter().any(|project| project.root == root);
+        anyhow::ensure!(is_open, "{} はワークスペースのフォルダではない", path.display());
+        Ok(client_ancestor(&path, &find_root(&root)))
     }
 
     /// 未知語をドメイン辞書に加えるクイックフィックス。語ごとに、品詞の数だけ出す
@@ -925,7 +981,7 @@ fn new_term(dictionary: &str, word: &str, pos: &str) -> Value {
     json!({
         "dictionary": dictionary,
         // 辞書が無いか空なら、初めに書く
-        "header": "version = 1\nlayer = \"domain\"\n",
+        "header": DOMAIN_DICTIONARY_HEADER,
         "entry": format!("[[terms]]\nword = \"{word}\"\npos = \"{pos}\"\ndescription = \"\"\n"),
     })
 }

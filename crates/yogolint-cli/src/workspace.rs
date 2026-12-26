@@ -26,7 +26,7 @@ const DIRECTORY: &str = ".yogolint";
 pub const BASELINE_FILE: &str = ".yogolint/baseline.json";
 pub const DOMAIN_DICTIONARY_FILE: &str = ".yogolint/dicts/domain.toml";
 /// 標準辞書の書き出し先
-const REFERENCE_DICTIONARIES: &str = ".yogolint/dicts/general";
+pub const REFERENCE_DICTIONARIES: &str = ".yogolint/dicts/general";
 /// 0.7.0 までのベースラインの名前
 pub const OLD_BASELINE_FILE: &str = ".yogolint-baseline.json";
 

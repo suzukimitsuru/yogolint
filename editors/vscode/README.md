@@ -72,7 +72,9 @@ description = "出荷"
 
 ## yogolint.toml の設定
 
-ワークスペースのフォルダに `yogolint.toml` を置くと、検査の設定を変えられます。フォルダに `yogolint.toml` も `.yogolint/` も無ければ、親のフォルダをたどって探します。どこにも無ければ既定の設定で、対応する全ての言語のファイルを検査します。
+ワークスペースのフォルダに `yogolint.toml` を置くと、検査の設定を変えられます。コマンドパレットの「yogolint: 設定とドメイン辞書を作る」で、`yogolint.toml` と `.yogolint/dicts/domain.toml` のひな形を作れます。項目は全てコメントなので、使う物だけ行頭の `# ` を消して書き換えます。既にあるファイルは変えません。
+
+フォルダに `yogolint.toml` も `.yogolint/` も無ければ、親のフォルダをたどって探します。どこにも無ければ既定の設定で、対応する全ての言語のファイルを検査します。
 
 ```toml
 # yogolint.toml
@@ -85,6 +87,12 @@ unknown-word = "error"                # 規則ごとの重大度(error / warning
 ```
 
 `languages`・`include`・`exclude` から外れるファイルは、開いても検査しません。設定や辞書を保存すれば、開いている文書を検査し直します。全ての項目は、[yogolint の README の「設定 yogolint.toml」](https://github.com/suzukimitsuru/yogolint#設定-yogolinttoml)にあります。
+
+## 標準辞書を見る
+
+検査に使う標準辞書は、拡張の実行ファイルに入っています。中身を確かめるには、コマンドパレットで「yogolint: 標準辞書を書き出す(参照用)」を実行します。`.yogolint/dicts/general/` に、読み取り専用のファイルを6つ書き出します。
+
+書き出したファイルを編集しても、検査は変わりません。標準辞書の判定を変えるには、ドメイン辞書に書きます。書き方は、[yogolint の README の「標準辞書を見る・変える」](https://github.com/suzukimitsuru/yogolint#標準辞書を見る変えるyogolint-dicts-export)にあります。書き出したファイルはいつでも作り直せるので、`.gitignore` に `.yogolint/dicts/general/` を書いておけば、コミットせずに済みます。
 
 ## VSCode の設定
 

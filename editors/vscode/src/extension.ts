@@ -38,6 +38,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   context.subscriptions.push(vscode.commands.registerCommand("yogolint.checkWorkspace", checkWorkspace));
   context.subscriptions.push(vscode.commands.registerCommand("yogolint.listUnknownWords", listUnknownWords));
   context.subscriptions.push(vscode.commands.registerCommand("yogolint.recordBaseline", recordBaseline));
+  context.subscriptions.push(vscode.commands.registerCommand("yogolint.createFiles", createFiles));
+  context.subscriptions.push(vscode.commands.registerCommand("yogolint.exportDictionaries", exportDictionaries));
   await start(context);
 }
 
@@ -86,6 +88,61 @@ async function recordBaseline(): Promise<string | undefined> {
     void vscode.window.showInformationMessage(`yogolint: ${response.message}`);
   }
   return response?.message;
+}
+
+/** 設定(yogolint.toml)とドメイン辞書を作って開く。既にあるファイルは変えずに開く。結果の文を返す */
+async function createFiles(): Promise<string | undefined> {
+  const folder = await pickFolder();
+  if (folder === undefined) {
+    return undefined;
+  }
+  const params = { folder: folder.toString() };
+  const files = await request<{ created: string[]; config: string; dictionary: string }>("yogolint/createFiles", "ファイルを作っている", params);
+  if (files === undefined) {
+    return undefined;
+  }
+  // 設定を前に出す
+  for (const uri of [files.dictionary, files.config]) {
+    await vscode.window.showTextDocument(vscode.Uri.parse(uri), { preview: false });
+  }
+  const message = files.created.length > 0 ? `${files.created.join(" と ")} を作った` : "設定とドメイン辞書は既にある";
+  void vscode.window.showInformationMessage(`yogolint: ${message}`);
+  return message;
+}
+
+/** 標準辞書を、参照用の読み取り専用のファイルに書き出す。結果の文を返す */
+async function exportDictionaries(): Promise<string | undefined> {
+  const folder = await pickFolder();
+  if (folder === undefined) {
+    return undefined;
+  }
+  const params = { folder: folder.toString() };
+  const result = await request<{ directory: string; count: number }>("yogolint/exportDictionaries", "標準辞書を書き出している", params);
+  if (result === undefined) {
+    return undefined;
+  }
+  const directory = vscode.Uri.parse(result.directory);
+  const message = `標準辞書 ${result.count} 個を ${vscode.workspace.asRelativePath(directory)} に書き出した。参照用で、編集しても検査は変わらない`;
+  const reveal = "フォルダを表示";
+  void vscode.window.showInformationMessage(`yogolint: ${message}`, reveal).then((selected) => {
+    if (selected === reveal) {
+      void vscode.commands.executeCommand("revealInExplorer", directory);
+    }
+  });
+  return message;
+}
+
+/** 対象のフォルダ。ワークスペースに2つ以上あれば選んでもらう */
+async function pickFolder(): Promise<vscode.Uri | undefined> {
+  const folders = vscode.workspace.workspaceFolders ?? [];
+  if (folders.length === 0) {
+    void vscode.window.showWarningMessage("yogolint: フォルダを開いてから実行する");
+    return undefined;
+  }
+  if (folders.length === 1) {
+    return folders[0].uri;
+  }
+  return (await vscode.window.showWorkspaceFolderPick({ placeHolder: "フォルダを選ぶ" }))?.uri;
 }
 
 /** 進み具合を出しながら言語サーバーに頼む。頼めなければ、理由を知らせて undefined を返す */

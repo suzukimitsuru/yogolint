@@ -680,6 +680,66 @@ fn records_the_baseline_after_confirmation() {
 }
 
 #[test]
+fn creates_files_and_exports_dictionaries_at_the_root() {
+    let directory = project(&[("src/lib.rs", "")]);
+    let root = directory.path().canonicalize().unwrap();
+    let folder = json!({ "folder": uri(&root) });
+    let mut client = Client::start(&root);
+    let response = client.request("yogolint/createFiles", folder.clone());
+    let result = &response["result"];
+    assert_eq!(
+        result["created"],
+        json!(["yogolint.toml", ".yogolint/dicts/domain.toml"])
+    );
+    let config = root.join("yogolint.toml");
+    assert_eq!(result["config"], url_from_path(&config));
+    assert_eq!(
+        result["dictionary"],
+        url_from_path(&root.join(".yogolint/dicts/domain.toml"))
+    );
+    // 作ったままのファイルを、誤り無く読める
+    let status = Command::new(env!("CARGO_BIN_EXE_yogolint"))
+        .arg("check")
+        .current_dir(&root)
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    // 既にあるファイルは変えない。設定が読めなくても、根は分かる
+    fs::write(&config, "unknown = 1\n").unwrap();
+    let response = client.request("yogolint/createFiles", folder);
+    assert_eq!(response["result"]["created"], json!([]));
+    assert_eq!(fs::read_to_string(&config).unwrap(), "unknown = 1\n");
+    // 開いていないフォルダには作らない
+    let outside = project(&[]);
+    let response = client.request("yogolint/createFiles", json!({ "folder": uri(outside.path()) }));
+    assert!(response["error"].is_object());
+    assert!(!outside.path().join("yogolint.toml").exists());
+    client.shut_down();
+
+    // 親に設定があれば、そこが根になる
+    fs::write(&config, "").unwrap();
+    let mut client = Client::start(&root.join("src"));
+    let response = client.request(
+        "yogolint/exportDictionaries",
+        json!({ "folder": uri(&root.join("src")) }),
+    );
+    let general = root.join(".yogolint/dicts/general");
+    assert_eq!(
+        response["result"],
+        json!({ "directory": url_from_path(&general), "count": 6 })
+    );
+    assert!(
+        fs::metadata(general.join("deny.toml"))
+            .unwrap()
+            .permissions()
+            .readonly()
+    );
+    client.shut_down();
+}
+
+#[test]
 fn checks_each_file_with_the_deepest_folder() {
     let directory = project(&[
         ("src/lib.rs", "struct ShukkaDate;\n"),

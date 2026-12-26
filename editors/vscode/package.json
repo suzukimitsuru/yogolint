@@ -50,6 +50,16 @@
         "command": "yogolint.recordBaseline",
         "title": "ベースラインを記録する",
         "category": "yogolint"
+      },
+      {
+        "command": "yogolint.createFiles",
+        "title": "設定とドメイン辞書を作る",
+        "category": "yogolint"
+      },
+      {
+        "command": "yogolint.exportDictionaries",
+        "title": "標準辞書を書き出す(参照用)",
+        "category": "yogolint"
       }
     ],
     "configuration": {

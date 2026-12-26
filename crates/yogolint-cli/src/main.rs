@@ -6,10 +6,9 @@ mod files;
 mod lsp;
 mod output;
 mod sarif;
+mod scaffold;
 mod workspace;
 
-use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -21,6 +20,7 @@ use yogolint_core::{Layer, Rule};
 use crate::baseline::Baseline;
 use crate::diff::ChangedLines;
 use crate::output::Summary;
+use crate::scaffold::{reference_layers, write_references};
 use crate::workspace::{Workspace, reference_dictionaries_dir, reported};
 
 #[derive(Parser)]
@@ -206,10 +206,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
 
 fn export_dicts(directory: &Path, layer_names: &[String]) -> Result<ExitCode> {
     let layers: Vec<Layer> = if layer_names.is_empty() {
-        Layer::ALL
-            .into_iter()
-            .filter(|layer| builtin_text(*layer).is_some())
-            .collect()
+        reference_layers()
     } else {
         layer_names
             .iter()
@@ -222,36 +219,8 @@ fn export_dicts(directory: &Path, layer_names: &[String]) -> Result<ExitCode> {
             })
             .collect::<Result<_>>()?
     };
-    fs::create_dir_all(directory).with_context(|| format!("{} を作れない", directory.display()))?;
-    for layer in layers {
-        let path = directory.join(layer.file_name());
-        let header = format!(
-            "# yogolint {} の標準辞書({} 層)。参照用で、yogolint はこのファイルを読み込まない。\n# 語を足す・変えるには、.yogolint/dicts/domain.toml に書く。\n",
-            env!("CARGO_PKG_VERSION"),
-            layer.as_str()
-        );
-        let text = builtin_text(layer).unwrap_or_default();
-        write_read_only(&path, &format!("{header}{text}")).with_context(|| format!("{} に書けない", path.display()))?;
+    for path in write_references(directory, &layers)? {
         println!("{}", output::display_path(&path));
     }
     Ok(ExitCode::SUCCESS)
-}
-
-/// 読み取り専用のファイルを書く。前に書いたファイルがあれば置き換える
-fn write_read_only(path: &Path, text: &str) -> io::Result<()> {
-    if path.exists() {
-        // Windows では、読み取り専用のファイルを消せない
-        #[cfg(windows)]
-        {
-            let mut permissions = fs::metadata(path)?.permissions();
-            #[allow(clippy::permissions_set_readonly_false)]
-            permissions.set_readonly(false);
-            fs::set_permissions(path, permissions)?;
-        }
-        fs::remove_file(path)?;
-    }
-    fs::write(path, text)?;
-    let mut permissions = fs::metadata(path)?.permissions();
-    permissions.set_readonly(true);
-    fs::set_permissions(path, permissions)
 }

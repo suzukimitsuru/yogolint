@@ -184,6 +184,29 @@ suite("yogolint", () => {
     await waitFor(view, (found) => found.length === 1 && found[0].severity === vscode.DiagnosticSeverity.Warning);
   });
 
+  test("設定とドメイン辞書を作り、標準辞書を書き出す", async () => {
+    const config = vscode.Uri.joinPath(folder(), "yogolint.toml");
+    const dictionary = vscode.Uri.joinPath(folder(), ".yogolint", "dicts", "domain.toml");
+    const general = vscode.Uri.joinPath(folder(), ".yogolint", "dicts", "general");
+    const create = () => vscode.commands.executeCommand<string>("yogolint.createFiles");
+    try {
+      assert.strictEqual(await create(), "yogolint.toml と .yogolint/dicts/domain.toml を作った");
+      assert.strictEqual(vscode.window.activeTextEditor?.document.uri.toString(), config.toString());
+      assert.strictEqual(await create(), "設定とドメイン辞書は既にある");
+      const text = new TextDecoder().decode(await vscode.workspace.fs.readFile(dictionary));
+      assert.ok(text.startsWith('version = 1\nlayer = "domain"\n'), text);
+
+      const message = await vscode.commands.executeCommand<string>("yogolint.exportDictionaries");
+      assert.match(message, /^標準辞書 6 個を \.yogolint\/dicts\/general に書き出した/);
+      assert.strictEqual((await vscode.workspace.fs.readDirectory(general)).length, 6);
+    } finally {
+      await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+      for (const uri of [config, dictionary]) {
+        await vscode.workspace.fs.delete(uri);
+      }
+    }
+  });
+
   test("無効にすると報告を消し、有効に戻すと検査し直す", async () => {
     await addOrderMgr();
     await waitFor(source(), (found) => found.length > 0);
