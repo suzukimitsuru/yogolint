@@ -33,11 +33,40 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       }
     }),
   );
+  context.subscriptions.push(vscode.commands.registerCommand("yogolint.checkWorkspace", checkWorkspace));
   await start(context);
 }
 
 export async function deactivate(): Promise<void> {
   await stop();
+}
+
+/** ワークスペースの全てのファイルを検査し、件数の要約を知らせて返す */
+async function checkWorkspace(): Promise<string | undefined> {
+  const running = client;
+  if (!running?.isRunning()) {
+    void vscode.window.showWarningMessage("yogolint が動いていない。設定 yogolint.enable を確かめる");
+    return undefined;
+  }
+  try {
+    const { message } = await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: "yogolint: ワークスペースを検査している" },
+      () => running.sendRequest<{ message: string | null }>("yogolint/checkWorkspace"),
+    );
+    if (message === null) {
+      return undefined;
+    }
+    const open = "「問題」パネルを開く";
+    void vscode.window.showInformationMessage(`yogolint: ${message}`, open).then((selected) => {
+      if (selected === open) {
+        void vscode.commands.executeCommand("workbench.actions.view.problems");
+      }
+    });
+    return message;
+  } catch (error) {
+    void vscode.window.showErrorMessage(`yogolint: ワークスペースを検査できない: ${error instanceof Error ? error.message : error}`);
+    return undefined;
+  }
 }
 
 async function start(context: vscode.ExtensionContext): Promise<void> {

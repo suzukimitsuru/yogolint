@@ -35,6 +35,13 @@
   ],
   "main": "./dist/extension.js",
   "contributes": {
+    "commands": [
+      {
+        "command": "yogolint.checkWorkspace",
+        "title": "ワークスペースを検査",
+        "category": "yogolint"
+      }
+    ],
     "configuration": {
       "title": "yogolint",
       "properties": {

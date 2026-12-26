@@ -4,6 +4,8 @@
 //! - 設定・辞書・ベースラインは、ワークスペースのフォルダごとに読む(`--config` を指定すれば、それだけを使う)。
 //!   フォルダに設定が無ければ、CLI と同じく親をたどる。型名は、読んだときにフォルダの対象ファイルの全てから集める。値の名前が型名で終われば名詞とみなすため
 //! - 設定・辞書・ベースラインが変わったら(`workspace/didChangeWatchedFiles`)、読み直して開いている全文書を検査し直す
+//! - 開いていないファイルは、頼まれたときだけ検査する(要求 `yogolint/checkWorkspace`)。大きなリポジトリでは重いため。
+//!   一度頼まれたら、設定・辞書・ベースラインが変わるたびに全てのファイルを検査し直す(古い報告を残さないため)
 //! - ワークスペースにフォルダを加えたり外したりしたら(`workspace/didChangeWorkspaceFolders`)、その分を読み、
 //!   開いている全文書を検査し直す
 //! - 未知語の報告には、ドメイン辞書に加えるクイックフィックスを出す(`textDocument/codeAction`)。項目の文と
@@ -11,7 +13,8 @@
 //! - ベースラインに記録した報告は、情報として出す(CI では報告しないが、エディタでは見えるようにする)
 //! - 位置は UTF-16 の単位で送る(LSP の既定)
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -24,13 +27,14 @@ use lsp_types::{
     Range, ShowMessageParams, Uri, WorkspaceFolder,
 };
 use serde_json::json;
-use yogolint_core::{Finding, Linter, Rule, Severity};
+use yogolint_core::extract::Extraction;
+use yogolint_core::{Finding, Language, Linter, Rule, Severity};
 
 use crate::baseline::Baseline;
 use crate::files::Filter;
-use crate::output::{FileFinding, message};
+use crate::output::{FileFinding, Summary, message, summary_text};
 use crate::workspace::{
-    BASELINE_FILE, CONFIG_FILE, DOMAIN_DICTIONARY_FILE, OLD_BASELINE_FILE, Workspace, find_root, reported,
+    BASELINE_FILE, CONFIG_FILE, DOMAIN_DICTIONARY_FILE, Extracted, OLD_BASELINE_FILE, Workspace, find_root, reported,
 };
 
 /// 文書の変更をまとめる時間
@@ -99,7 +103,7 @@ fn project_roots(params: &InitializeParams, config_path: Option<&Path>) -> Resul
     Ok(uris
         .into_iter()
         .filter_map(file_path)
-        .map(|root| (canonical(&root), None))
+        .map(|folder| (folder, None))
         .collect())
 }
 
@@ -123,6 +127,9 @@ fn canonical(path: &Path) -> PathBuf {
 
 /// ワークスペースのフォルダ1つ分の設定・辞書・型名・ベースライン
 struct Project {
+    /// クライアントが使うパス。シンボリックリンクを含むことがある
+    folder: PathBuf,
+    /// `folder` のリンクをたどった後のパス
     root: PathBuf,
     config_path: Option<PathBuf>,
     /// 読めなければ、その理由
@@ -137,28 +144,50 @@ struct Loaded {
 }
 
 impl Project {
-    fn load(root: PathBuf, config_path: Option<PathBuf>) -> Project {
-        let state = Loaded::load(&root, config_path.as_deref()).map_err(|error| format!("{error:#}"));
-        Project {
+    /// 設定・辞書を読む。型名を集めるときに抽出した対象ファイルも返す
+    fn load(folder: PathBuf, config_path: Option<PathBuf>) -> (Project, Vec<Extracted>) {
+        let root = canonical(&folder);
+        let (state, extracted) = match Loaded::load(&root, config_path.as_deref()) {
+            Ok((loaded, extracted)) => (Ok(loaded), extracted),
+            Err(error) => (Err(format!("{error:#}")), Vec::new()),
+        };
+        let project = Project {
+            folder,
             root,
             config_path,
             state,
-        }
+        };
+        (project, extracted)
+    }
+
+    /// フォルダの中のファイルの URI を、クライアントが使うパスで作る
+    fn file_uri(&self, path: &Path) -> Option<Uri> {
+        let relative = path.strip_prefix(&self.root).ok()?;
+        let url = url::Url::from_file_path(self.folder.join(relative)).ok()?;
+        // url クレートは、URI の仕様で使えない文字の一部を残す(`[id].tsx` など)
+        let text = ['[', ']', '|', '^', '\\']
+            .iter()
+            .fold(url.to_string(), |text, &character| {
+                text.replace(character, &format!("%{:02X}", character as u32))
+            });
+        text.parse().ok()
     }
 }
 
 impl Loaded {
-    fn load(root: &Path, config_path: Option<&Path>) -> Result<Loaded> {
+    fn load(root: &Path, config_path: Option<&Path>) -> Result<(Loaded, Vec<Extracted>)> {
         let workspace = match config_path {
             Some(path) => Workspace::load(Some(path))?,
             None => Workspace::load_dir(&find_root(root))?,
         };
-        Ok(Loaded {
+        let (linter, extracted) = workspace.linter_with_type_names()?;
+        let loaded = Loaded {
             base_dir: workspace.base_dir.clone(),
             filter: workspace.filter()?,
-            linter: workspace.linter_with_type_names()?,
+            linter,
             baseline: Baseline::read(&workspace.baseline_path())?,
-        })
+        };
+        Ok((loaded, extracted))
     }
 }
 
@@ -187,6 +216,19 @@ struct Server<'a> {
     pending: HashMap<String, Instant>,
     /// 設定・辞書・ベースラインを読み直す時刻
     reload_at: Option<Instant>,
+    /// 開いていないファイルも検査するか。`yogolint/checkWorkspace` を受けたら true
+    checks_workspace: bool,
+    /// 報告を送ってある、開いていないファイル
+    published: HashMap<PathBuf, Uri>,
+}
+
+/// 1ファイルの検査の結果
+struct Diagnosis {
+    diagnostics: Vec<Diagnostic>,
+    /// ベースラインに記録の無い報告
+    new: Vec<FileFinding>,
+    /// ベースラインに記録してある報告の件数
+    recorded: usize,
 }
 
 impl<'a> Server<'a> {
@@ -196,11 +238,13 @@ impl<'a> Server<'a> {
             watcher: None,
             projects: roots
                 .into_iter()
-                .map(|(root, config_path)| Project::load(root, config_path))
+                .map(|(folder, config_path)| Project::load(folder, config_path).0)
                 .collect(),
             documents: HashMap::new(),
             pending: HashMap::new(),
             reload_at: None,
+            checks_workspace: false,
+            published: HashMap::new(),
         }
     }
 
@@ -238,25 +282,33 @@ impl<'a> Server<'a> {
         }
     }
 
-    fn handle_request(&self, request: Request) -> Result<()> {
-        if request.method != "textDocument/codeAction" {
-            return self.reply_unsupported(request);
-        }
-        let response = match serde_json::from_value(request.params) {
-            Ok(params) => Response::new_ok(request.id, self.quick_fixes(params)),
-            Err(error) => Response::new_err(request.id, ErrorCode::InvalidParams as i32, error.to_string()),
+    fn handle_request(&mut self, request: Request) -> Result<()> {
+        let response = match request.method.as_str() {
+            "textDocument/codeAction" => match serde_json::from_value(request.params) {
+                Ok(params) => Response::new_ok(request.id, self.quick_fixes(params)),
+                Err(error) => Response::new_err(request.id, ErrorCode::InvalidParams as i32, error.to_string()),
+            },
+            "yogolint/checkWorkspace" => {
+                self.checks_workspace = true;
+                let summary = self.reload()?;
+                // 検査できたフォルダが無ければ、読めない理由を `show_load_errors` が知らせている
+                let is_checked = self.projects.iter().any(|project| project.state.is_ok());
+                let message = is_checked.then(|| summary_text(&summary));
+                Response::new_ok(request.id, json!({ "message": message }))
+            }
+            _ => return self.reply_unsupported(request),
         };
         self.connection.sender.send(response.into())?;
         Ok(())
     }
 
     /// 文書の検査に使うドメイン辞書の場所。設定を読めていなければ None
-    fn domain_dictionary_url(&self, document: &Document) -> Option<url::Url> {
-        let project = &self.projects[self.project_index(&document.path)?];
+    fn domain_dictionary_url(&self, uri: &Uri) -> Option<url::Url> {
+        let path = file_path(uri)?;
+        let project = &self.projects[self.project_index(&canonical(&path))?];
         let base_dir = &project.state.as_ref().ok()?.base_dir;
         // 途中にシンボリックリンクがあれば、クライアントの使うパスで返す。リンクをたどった後のパスを返すと、
         // エディタが同じ辞書を別の文書として開き、保存していない変更が食い違う
-        let path = file_path(&document.uri)?;
         let base_dir = path
             .ancestors()
             .find(|ancestor| canonical(ancestor) == *base_dir)
@@ -271,10 +323,7 @@ impl<'a> Server<'a> {
                 .iter()
                 .any(|kind| [CodeActionKind::EMPTY, CodeActionKind::QUICKFIX].contains(kind))
         });
-        let dictionary = self
-            .documents
-            .get(params.text_document.uri.as_str())
-            .and_then(|document| self.domain_dictionary_url(document));
+        let dictionary = self.domain_dictionary_url(&params.text_document.uri);
         let Some(dictionary) = dictionary.filter(|_| is_requested) else {
             return Vec::new();
         };
@@ -344,70 +393,133 @@ impl<'a> Server<'a> {
                 let params: DidCloseTextDocumentParams = serde_json::from_value(notification.params)?;
                 let key = params.text_document.uri.as_str().to_string();
                 self.pending.remove(&key);
-                if self.documents.remove(&key).is_some() {
-                    self.send_diagnostics(params.text_document.uri, Vec::new(), None)?;
+                if let Some(document) = self.documents.remove(&key) {
+                    self.publish_closed(document)?;
                 }
             }
             "workspace/didChangeWatchedFiles" => self.reload_at = Some(Instant::now() + RELOAD_DELAY),
             "workspace/didChangeWorkspaceFolders" => {
                 let params: DidChangeWorkspaceFoldersParams = serde_json::from_value(notification.params)?;
                 let roots = |folders: Vec<WorkspaceFolder>| -> Vec<PathBuf> {
-                    folders
-                        .iter()
-                        .filter_map(|folder| file_path(&folder.uri))
-                        .map(|path| canonical(&path))
-                        .collect()
+                    folders.iter().filter_map(|folder| file_path(&folder.uri)).collect()
                 };
-                self.update_folders(&roots(params.event.removed), roots(params.event.added))?;
+                self.update_folders(roots(params.event.removed), roots(params.event.added))?;
             }
             _ => {}
         }
         Ok(())
     }
 
-    /// 設定・辞書・ベースラインを読み直し、開いている全文書を検査し直す
-    fn reload(&mut self) -> Result<()> {
+    /// 設定・辞書・ベースラインを読み直し、開いている全文書を検査し直す。ワークスペースの検査を頼まれていれば、
+    /// 開いていないファイルも検査する。検査した件数を返す
+    fn reload(&mut self) -> Result<Summary> {
         self.reload_at = None;
-        let roots: Vec<_> = self
-            .projects
-            .drain(..)
-            .map(|project| (project.root, project.config_path))
-            .collect();
-        self.projects = roots
+        let (projects, extracted): (Vec<Project>, Vec<Vec<Extracted>>) = std::mem::take(&mut self.projects)
             .into_iter()
-            .map(|(root, config_path)| Project::load(root, config_path))
-            .collect();
+            .map(|project| Project::load(project.folder, project.config_path))
+            .unzip();
+        self.projects = projects;
         self.show_load_errors()?;
-        self.publish_all()
+        let mut diagnoses = self.publish_all()?;
+        if self.checks_workspace {
+            diagnoses.extend(self.publish_unopened(extracted)?);
+        }
+        let files = diagnoses.len();
+        let recorded = diagnoses.iter().map(|diagnosis| diagnosis.recorded).sum();
+        let findings: Vec<FileFinding> = diagnoses.into_iter().flat_map(|diagnosis| diagnosis.new).collect();
+        let mut summary = Summary::new(&findings, files);
+        summary.baselined = recorded;
+        Ok(summary)
+    }
+
+    /// 開いていないファイルを検査して報告を送る。前に送った報告のうち、もう無い物は消す
+    fn publish_unopened(&mut self, extracted: Vec<Vec<Extracted>>) -> Result<Vec<Diagnosis>> {
+        let opened: HashSet<PathBuf> = self.documents.values().map(|document| document.path.clone()).collect();
+        let mut previous = std::mem::take(&mut self.published);
+        let mut diagnoses = Vec::new();
+        for (index, files) in extracted.into_iter().enumerate() {
+            for (path, language, text, extraction) in files {
+                // フォルダが重なっていれば、最も深いフォルダの設定で検査する。親で見つけた根の、フォルダの外のファイルは除く
+                if opened.contains(&path) || self.project_index(&path) != Some(index) {
+                    continue;
+                }
+                let project = &self.projects[index];
+                let (Ok(loaded), Some(uri)) = (&project.state, project.file_uri(&path)) else {
+                    continue;
+                };
+                let mut diagnosis = diagnose_extraction(loaded, &path, language, &text, &extraction);
+                let had_diagnostics = previous.remove(&path).is_some();
+                let diagnostics = std::mem::take(&mut diagnosis.diagnostics);
+                if !diagnostics.is_empty() {
+                    self.published.insert(path, uri.clone());
+                }
+                if !diagnostics.is_empty() || had_diagnostics {
+                    self.send_diagnostics(uri, diagnostics, None)?;
+                }
+                diagnoses.push(diagnosis);
+            }
+        }
+        for (path, uri) in previous {
+            if !opened.contains(&path) {
+                self.send_diagnostics(uri, Vec::new(), None)?;
+            }
+        }
+        Ok(diagnoses)
+    }
+
+    /// 閉じた文書の報告を消す。ワークスペースの検査を頼まれていれば、保存してある内容の報告に替える
+    fn publish_closed(&mut self, document: Document) -> Result<()> {
+        self.published.remove(&document.path);
+        let mut diagnostics = Vec::new();
+        if self.checks_workspace
+            && let Some(index) = self.project_index(&document.path)
+            && let Ok(loaded) = &mut self.projects[index].state
+            && let Ok(text) = fs::read_to_string(&document.path)
+            && let Some(diagnosis) = diagnose(loaded, &document.path, &text)
+        {
+            diagnostics = diagnosis.diagnostics;
+        }
+        if !diagnostics.is_empty() {
+            self.published.insert(document.path, document.uri.clone());
+        }
+        self.send_diagnostics(document.uri, diagnostics, None)
     }
 
     /// ワークスペースから外したフォルダと、加えたフォルダを反映する
-    fn update_folders(&mut self, removed: &[PathBuf], added: Vec<PathBuf>) -> Result<()> {
+    fn update_folders(&mut self, removed: Vec<PathBuf>, added: Vec<PathBuf>) -> Result<()> {
         // `--config` を指定していれば、フォルダに関わらずその設定だけを使う
         if self.projects.iter().any(|project| project.config_path.is_some()) {
             return Ok(());
         }
+        let removed: Vec<PathBuf> = removed.iter().map(|folder| canonical(folder)).collect();
         self.projects.retain(|project| !removed.contains(&project.root));
-        for root in added {
+        for folder in added {
+            let root = canonical(&folder);
             if self.projects.iter().any(|project| project.root == root) {
                 continue;
             }
-            let project = Project::load(root, None);
+            let (project, _) = Project::load(folder, None);
             self.show_load_error(&project)?;
             self.projects.push(project);
         }
         self.register_watchers()?;
-        self.publish_all()
-    }
-
-    /// 開いている全文書を検査して報告を送る
-    fn publish_all(&mut self) -> Result<()> {
-        self.pending.clear();
-        let keys: Vec<String> = self.documents.keys().cloned().collect();
-        for key in keys {
-            self.publish(&key)?;
+        if self.checks_workspace {
+            self.reload()?;
+        } else {
+            self.publish_all()?;
         }
         Ok(())
+    }
+
+    /// 開いている全文書を検査して報告を送る。対象のファイルの結果を返す
+    fn publish_all(&mut self) -> Result<Vec<Diagnosis>> {
+        self.pending.clear();
+        let keys: Vec<String> = self.documents.keys().cloned().collect();
+        let mut diagnoses = Vec::new();
+        for key in keys {
+            diagnoses.extend(self.publish(&key)?);
+        }
+        Ok(diagnoses)
     }
 
     fn publish_due(&mut self) -> Result<()> {
@@ -432,17 +544,22 @@ impl<'a> Server<'a> {
             .max_by_key(|&index| self.projects[index].root.components().count())
     }
 
-    /// 文書を検査して報告を送る
-    fn publish(&mut self, key: &str) -> Result<()> {
+    /// 文書を検査して報告を送る。検査の対象でなければ None を返す
+    fn publish(&mut self, key: &str) -> Result<Option<Diagnosis>> {
         let Some(document) = self.documents.get(key) else {
-            return Ok(());
+            return Ok(None);
         };
         let project = self.project_index(&document.path);
-        let diagnostics = match project.map(|index| &mut self.projects[index].state) {
-            Some(Ok(loaded)) => diagnose_document(loaded, document),
-            _ => Vec::new(),
+        let mut diagnosis = match project.map(|index| &mut self.projects[index].state) {
+            Some(Ok(loaded)) => diagnose(loaded, &document.path, &document.text),
+            _ => None,
         };
-        self.send_diagnostics(document.uri.clone(), diagnostics, Some(document.version))
+        let diagnostics = diagnosis
+            .as_mut()
+            .map(|diagnosis| std::mem::take(&mut diagnosis.diagnostics))
+            .unwrap_or_default();
+        self.send_diagnostics(document.uri.clone(), diagnostics, Some(document.version))?;
+        Ok(diagnosis)
     }
 
     fn send_diagnostics(&self, uri: Uri, diagnostics: Vec<Diagnostic>, version: Option<i32>) -> Result<()> {
@@ -541,25 +658,33 @@ impl<'a> Server<'a> {
     }
 }
 
-/// 文書を検査する。対象外のファイル(言語・include・exclude)なら報告しない
-fn diagnose_document(loaded: &mut Loaded, document: &Document) -> Vec<Diagnostic> {
-    let Some(language) = loaded.filter.language(&document.path, false) else {
-        return Vec::new();
-    };
-    let extraction = match loaded.linter.extract(language, &document.text) {
+/// 文書を検査する。対象外のファイル(言語・include・exclude)なら None
+fn diagnose(loaded: &mut Loaded, path: &Path, text: &str) -> Option<Diagnosis> {
+    let language = loaded.filter.language(path, false)?;
+    let extraction = match loaded.linter.extract(language, text) {
         Ok(extraction) => extraction,
         Err(error) => {
-            eprintln!("yogolint: {} を解析できない: {error}", document.path.display());
-            return Vec::new();
+            eprintln!("yogolint: {} を解析できない: {error}", path.display());
+            return None;
         }
     };
     loaded.linter.add_type_names(&extraction);
+    Some(diagnose_extraction(loaded, path, language, text, &extraction))
+}
+
+fn diagnose_extraction(
+    loaded: &Loaded,
+    path: &Path,
+    language: Language,
+    text: &str,
+    extraction: &Extraction,
+) -> Diagnosis {
     let findings = loaded
         .linter
-        .check_extraction(language, &document.text, &extraction)
+        .check_extraction(language, text, extraction)
         .into_iter()
         .map(|finding| FileFinding {
-            path: document.path.clone(),
+            path: path.to_path_buf(),
             finding,
         })
         .collect();
@@ -568,11 +693,17 @@ fn diagnose_document(loaded: &mut Loaded, document: &Document) -> Vec<Diagnostic
         Some(baseline) => baseline.split(&loaded.base_dir, findings),
         None => (findings, Vec::new()),
     };
-    let lines = LineIndex::new(&document.text);
-    new.iter()
+    let lines = LineIndex::new(text);
+    let diagnostics = new
+        .iter()
         .map(|item| diagnostic(&lines, &item.finding, false))
         .chain(recorded.iter().map(|item| diagnostic(&lines, &item.finding, true)))
-        .collect()
+        .collect();
+    Diagnosis {
+        diagnostics,
+        new,
+        recorded: recorded.len(),
+    }
 }
 
 /// 報告が未知語なら、その語。`diagnostic` が `data` に入れた物を読む

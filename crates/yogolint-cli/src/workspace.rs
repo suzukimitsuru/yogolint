@@ -37,7 +37,7 @@ pub struct Workspace {
 }
 
 /// 抽出済みのファイル: (パス, 言語, ソース, 抽出結果)
-type Extracted = (PathBuf, Language, String, Extraction);
+pub type Extracted = (PathBuf, Language, String, Extraction);
 
 impl Workspace {
     /// CLI: 指定の設定ファイル、無ければカレントディレクトリから親をたどって見つけた根の設定
@@ -114,10 +114,10 @@ impl Workspace {
         Ok((findings, sources.into_iter().map(|source| source.path).collect()))
     }
 
-    /// 対象ファイルの全ての型名を集めた検査器(言語サーバーが、開いた文書の検査に使う)
-    pub fn linter_with_type_names(&self) -> Result<Linter> {
+    /// 対象ファイルの全ての型名を集めた検査器と、抽出した対象ファイル(言語サーバーが使う)
+    pub fn linter_with_type_names(&self) -> Result<(Linter, Vec<Extracted>)> {
         let sources = files::collect(std::slice::from_ref(&self.base_dir), &self.filter()?)?;
-        Ok(self.extract_all(&sources)?.0)
+        self.extract_all(&sources)
     }
 
     /// 1回目: 全てのファイルから定義名を抽出し、型名を集める(値の名前が型名で終われば名詞とみなすため)

@@ -120,4 +120,20 @@ suite("yogolint", () => {
     await waitFor(source(), (found) => found.length > 0);
     await removeOrderMgr();
   });
+
+  // 一度実行すると、開いていないファイルも検査し続けるので、最後に置く
+  test("ワークスペースの全てのファイルを検査する", async () => {
+    // 開いたことのないファイル。`[id].ts` は URI で書き換えの要る名前
+    const item = vscode.Uri.joinPath(folder(), "src", "[id].ts");
+    await vscode.workspace.fs.writeFile(item, new TextEncoder().encode("function load(shukka: number) {}\n"));
+    const message = await vscode.commands.executeCommand<string>("yogolint.checkWorkspace");
+    assert.match(message, /^5 ファイル: エラー 0 件、警告 \d+ 件、情報 \d+ 件$/);
+    const diagnostics = await waitFor(item, (found) => found.length > 0);
+    assert.deepStrictEqual(diagnostics.map(code), ["unknown-word"]);
+    assert.ok(vscode.workspace.textDocuments.every((document) => document.uri.toString() !== item.toString()));
+
+    await vscode.workspace.fs.delete(item);
+    await vscode.commands.executeCommand("yogolint.checkWorkspace");
+    await waitFor(item, (found) => found.length === 0);
+  });
 });
