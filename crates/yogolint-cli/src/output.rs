@@ -37,7 +37,7 @@ pub struct Summary {
     pub infos: usize,
     /// ベースラインに記録してあるので除いた件数
     pub baselined: usize,
-    /// ベースラインに記録してあるが、もう報告されない件数(`yogolint baseline` で記録し直せる)
+    /// ベースラインに記録してあるが、もう報告されない件数(`yogolint baseline --prune` で除ける)
     pub stale_baseline: usize,
 }
 
@@ -114,7 +114,7 @@ pub fn print_summary(summary: &Summary) {
     );
     if summary.stale_baseline > 0 {
         eprintln!(
-            "ベースラインに記録した {} 件は、もう報告されない。`yogolint baseline` で記録し直せる",
+            "ベースラインに記録した {} 件は、もう報告されない。`yogolint baseline --prune` で除ける",
             summary.stale_baseline
         );
     }

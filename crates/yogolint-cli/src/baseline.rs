@@ -127,6 +127,15 @@ impl Baseline {
         (kept, recorded.len(), stale)
     }
 
+    /// もう報告されない記録を除く。新しい報告は加えない。(除いた件数, 記録に無い報告の件数) を返す。
+    /// `findings` は、設定の対象を全て検査した報告
+    pub fn prune(&mut self, base_dir: &Path, findings: Vec<FileFinding>) -> (usize, usize) {
+        let recorded_count = self.len();
+        let (kept, recorded, _) = self.match_findings(base_dir, findings);
+        *self = Baseline::from_findings(base_dir, &recorded);
+        (recorded_count - self.len(), kept.len())
+    }
+
     /// 報告を (記録に無い報告, 記録にある報告) に分ける。言語サーバーが、記録にある報告を情報として出すのに使う
     pub fn split(&self, base_dir: &Path, findings: Vec<FileFinding>) -> (Vec<FileFinding>, Vec<FileFinding>) {
         let (kept, recorded, _) = self.match_findings(base_dir, findings);

@@ -300,6 +300,43 @@ fn baseline_hides_recorded_findings_only() {
     assert_eq!(report["summary"]["stale_baseline"], 3);
 }
 
+#[test]
+fn baseline_prune_removes_fixed_findings_only() {
+    let directory = project(&[
+        ("src/lib.rs", "struct OrderMgr;\nstruct UserMgr;\n"),
+        ("src/book.rs", "struct BookMgr;\n"),
+    ]);
+    let prune = || yogolint(directory.path(), &["baseline", "--prune"]);
+    let error = |output: &std::process::Output| String::from_utf8_lossy(&output.stderr).into_owned();
+    // 記録が無ければ、作らずに止まる
+    let output = prune();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(error(&output).contains("--prune を付けずに"), "{}", error(&output));
+    let path = directory.path().join(".yogolint/baseline.json");
+    assert!(!path.exists());
+
+    assert!(yogolint(directory.path(), &["baseline"]).status.success());
+    let recorded = fs::read_to_string(&path).unwrap();
+    // 直した物が無ければ、同じ内容のまま
+    assert!(prune().status.success());
+    assert_eq!(fs::read_to_string(&path).unwrap(), recorded);
+
+    // 1つ直し、1つ足し、ファイルを1つ消す
+    fs::write(
+        directory.path().join("src/lib.rs"),
+        "struct OrderMgr;\nstruct StockMgr;\n",
+    )
+    .unwrap();
+    fs::remove_file(directory.path().join("src/book.rs")).unwrap();
+    let output = prune();
+    assert!(output.status.success());
+    let message = error(&output);
+    assert!(message.contains("2 件を除いた(残り 1 件)"), "{message}");
+    assert!(message.contains("記録に無い報告が 1 件"), "{message}");
+    let text = stdout(&yogolint(directory.path(), &["check"]));
+    assert!(text.contains("StockMgr") && !text.contains("OrderMgr"), "{text}");
+}
+
 fn git(directory: &Path, args: &[&str]) {
     let status = Command::new("git")
         .current_dir(directory)

@@ -50,7 +50,11 @@ enum Command {
         diff: Option<String>,
     },
     /// 今ある報告をベースライン(.yogolint/baseline.json)に記録する。以後の check は、記録した報告を除いて報告する
-    Baseline,
+    Baseline {
+        /// もう報告されない記録だけを除く。新しい報告は加えない
+        #[arg(long)]
+        prune: bool,
+    },
     /// 未知語を出現回数の多い順に一覧する。`--format toml` でドメイン辞書の下書きを出す
     Words {
         paths: Vec<PathBuf>,
@@ -145,11 +149,32 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 ExitCode::SUCCESS
             })
         }
-        Command::Baseline => {
+        Command::Baseline { prune } => {
             let workspace = Workspace::load(cli.config.as_deref())?;
-            let (findings, _) = workspace.check(&[])?;
-            let baseline = Baseline::from_findings(&workspace.base_dir, &reported(findings));
             let path = workspace.baseline_path();
+            let recorded = if prune { Baseline::read(&path)? } else { None };
+            if prune && recorded.is_none() {
+                bail!(
+                    "ベースライン {} が無い。初めて記録するときは、--prune を付けずに yogolint baseline を実行する",
+                    path.display()
+                );
+            }
+            let (findings, _) = workspace.check(&[])?;
+            let findings = reported(findings);
+            if let Some(mut baseline) = recorded {
+                let (removed, unrecorded) = baseline.prune(&workspace.base_dir, findings);
+                baseline.write(&path)?;
+                eprintln!(
+                    "{} から、もう報告されない {removed} 件を除いた(残り {} 件)",
+                    path.display(),
+                    baseline.len()
+                );
+                if unrecorded > 0 {
+                    eprintln!("記録に無い報告が {unrecorded} 件ある。yogolint check で確かめる");
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
+            let baseline = Baseline::from_findings(&workspace.base_dir, &findings);
             baseline.write(&path)?;
             eprintln!("{} に {} 件の報告を記録した", path.display(), baseline.len());
             Ok(ExitCode::SUCCESS)
