@@ -125,7 +125,10 @@ fn run(cli: Cli) -> Result<ExitCode> {
             let (findings, files) = workspace.check(&paths)?;
             let findings = reported(findings);
             let (findings, baselined, stale_baseline) = match Baseline::read(&workspace.baseline_path())? {
-                Some(baseline) => baseline.apply(&workspace.root, findings, &files),
+                Some(baseline) => {
+                    let checked_files = (!paths.is_empty()).then_some(files.as_slice());
+                    baseline.apply(&workspace.root, findings, checked_files)
+                }
                 None => (findings, 0, 0),
             };
             let findings = match &changed {

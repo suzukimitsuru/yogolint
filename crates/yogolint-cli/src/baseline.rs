@@ -133,19 +133,25 @@ impl Baseline {
     }
 
     /// 記録した報告を除く。(残った報告, 除いた件数, 記録にあるがもう無い件数) を返す。
-    /// もう無い件数は、検査したファイルの分だけ数える
+    /// `checked_files` は、一部だけを検査したときの検査したファイル(全てを検査したなら None)。
+    /// 一部だけなら、もう無い件数は、検査したファイルと、消えたファイルの分だけ数える
     pub fn apply(
         &self,
         root: &Path,
         findings: Vec<FileFinding>,
-        checked_files: &[PathBuf],
+        checked_files: Option<&[PathBuf]>,
     ) -> (Vec<FileFinding>, usize, usize) {
         let mut paths = RelativePaths::new(root);
         let (kept, recorded, remaining_counts) = match_findings(self.findings.iter(), &mut paths, findings);
-        let checked_paths: BTreeSet<String> = checked_files.iter().map(|path| paths.get(path)).collect();
+        let checked_paths: Option<BTreeSet<String>> =
+            checked_files.map(|files| files.iter().map(|path| paths.get(path)).collect());
+        let is_stale = |path: &String| match &checked_paths {
+            Some(checked_paths) => checked_paths.contains(path) || !root.join(path).exists(),
+            None => true,
+        };
         let stale_count = remaining_counts
             .iter()
-            .filter(|((path, ..), _)| checked_paths.contains(path))
+            .filter(|((path, ..), count)| **count > 0 && is_stale(path))
             .map(|(_, count)| count)
             .sum();
         (kept, recorded.len(), stale_count)

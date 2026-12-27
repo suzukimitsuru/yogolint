@@ -98,7 +98,7 @@ pub enum Rule {
     FunctionNounVerbOrder,
     /// 英字以外を含む識別子(検査しない)
     NonAsciiIdentifier,
-    /// 構文エラー内の定義(検査しない)
+    /// 構文エラーのため検査しなかった定義・行
     SyntaxError,
 }
 
@@ -152,7 +152,7 @@ impl Rule {
             Rule::ConstantLastWordPartOfSpeech => "定数名の末尾語の品詞",
             Rule::FunctionNounVerbOrder => "名詞＋動詞の語順の関数名(user_delete → delete_user)",
             Rule::NonAsciiIdentifier => "英字以外を含む識別子(検査しない)",
-            Rule::SyntaxError => "構文エラー内の定義(検査しない)",
+            Rule::SyntaxError => "構文エラーのため検査しなかった定義・行",
         }
     }
 

@@ -103,7 +103,7 @@ exclude = ["**/generated/**"]         # 検査しないファイル
 unknown-word = "error"                # 規則ごとの重大度(error / warning / info / none)
 ```
 
-`languages`・`include`・`exclude` から外れるファイルは、開いても検査しません。設定や辞書を保存すれば、開いている文書を検査し直します。全ての項目は、[yogolint の README の「設定 yogolint.toml」](https://github.com/suzukimitsuru/yogolint#設定-yogolinttoml)にあります。
+`languages`・`include`・`exclude` から外れるファイルと、`node_modules` やビルドの生成物のフォルダにあるファイルは、開いても検査しません。設定や辞書を保存すれば、開いている文書を検査し直します。全ての項目は、[yogolint の README の「設定 yogolint.toml」](https://github.com/suzukimitsuru/yogolint#設定-yogolinttoml)にあります。
 
 ## 標準辞書を見る
 

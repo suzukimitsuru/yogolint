@@ -329,11 +329,22 @@ pub struct Definition {
     pub local_lines: Option<usize>,
 }
 
+/// 構文エラーで読めなかった行の範囲(0 始まり。最後の行を含む)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnreadLines {
+    pub first_row: usize,
+    pub last_row: usize,
+    /// 最初の行の中の位置(バイト)
+    pub column_byte: usize,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Extraction {
     pub definitions: Vec<Definition>,
     /// 構文エラー内にあって検査しなかった定義の数
     pub skipped_in_error: usize,
+    /// 構文エラーのため、定義を1つも読めなかった行(マージの衝突の印が残った所など)の最初の範囲
+    pub unread_lines: Option<UnreadLines>,
     /// 最初の構文エラーの位置 (row, column_byte)
     pub first_error: Option<(usize, usize)>,
 }
@@ -447,6 +458,10 @@ impl Extractor {
             .collect();
         extraction.definitions = definitions;
         extraction.skipped_in_error = skipped.len();
+        if root.has_error() && skipped.is_empty() {
+            extraction.unread_lines = find_unread_conflict(source, &extraction.definitions)
+                .or_else(|| find_unread_lines(root, extraction.definitions.is_empty()));
+        }
         extraction
     }
 }
@@ -935,6 +950,59 @@ fn inside_error(node: Node) -> bool {
         current_node = node.parent();
     }
     false
+}
+
+/// マージの衝突の印(`<<<<<<< ` から `>>>>>>> `)に挟まれ、定義を1つも読めなかった最初の範囲。
+/// 印は演算子としても読めるので、構文木には小さなエラーしか残らないことがある
+fn find_unread_conflict(source: &str, definitions: &[Definition]) -> Option<UnreadLines> {
+    let mut first_row = None;
+    for (row, line) in source.lines().enumerate() {
+        if line.starts_with("<<<<<<< ") {
+            first_row = Some(row);
+        } else if line.starts_with(">>>>>>> ")
+            && let Some(first_row) = first_row.take()
+            && !definitions
+                .iter()
+                .any(|definition| (first_row..=row).contains(&definition.row))
+        {
+            return Some(UnreadLines {
+                first_row,
+                last_row: row,
+                column_byte: 0,
+            });
+        }
+    }
+    None
+}
+
+/// 構文エラーで読めなかった行の最初の範囲。文の一部だけのエラーは、周りの定義を読めるので数えない。
+/// 2行以上にわたるエラーを当てる。定義を1つも読めなかったファイルでは、文全体のエラーなら1行でも当てる
+fn find_unread_lines(root: Node, has_no_definitions: bool) -> Option<UnreadLines> {
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        if node.is_error() {
+            let (start, end) = (node.start_position(), node.end_position());
+            // 行末の改行まで含むエラーは、次の行の先頭で終わる
+            let last_row = if end.column == 0 {
+                end.row.saturating_sub(1).max(start.row)
+            } else {
+                end.row
+            };
+            let is_whole_statement = node == root || node.parent() == Some(root);
+            if last_row > start.row || (has_no_definitions && is_whole_statement) {
+                return Some(UnreadLines {
+                    first_row: start.row,
+                    last_row,
+                    column_byte: start.column,
+                });
+            }
+            continue;
+        }
+        let mut cursor = node.walk();
+        let children: Vec<Node> = node.children(&mut cursor).filter(Node::has_error).collect();
+        stack.extend(children.into_iter().rev());
+    }
+    None
 }
 
 fn first_error(node: Node) -> Option<(usize, usize)> {
@@ -1565,5 +1633,41 @@ class OrderTest {
                 .iter()
                 .any(|definition| definition.name == "good_name")
         );
+    }
+
+    #[test]
+    fn finds_lines_unread_because_of_errors() {
+        let unread_rows = |language: Language, source: &str| {
+            let extraction = Extractor::new(language).unwrap().extract(source);
+            extraction.unread_lines.map(|lines| (lines.first_row, lines.last_row))
+        };
+        let conflict = |our_side: &str, their_side: &str| {
+            format!("<<<<<<< HEAD\n{our_side}\n=======\n{their_side}\n>>>>>>> topic\n")
+        };
+        let classes = conflict("class OrderPool {}", "class StockPool {}");
+        assert_eq!(unread_rows(Language::TypeScript, &classes), Some((0, 4)));
+        assert_eq!(
+            unread_rows(Language::Rust, &conflict("struct OrderPool;", "struct StockPool;")),
+            Some((0, 4))
+        );
+        // 前後の定義を読めても、間の行を読めなければ知らせる
+        let source = format!("import a from 'a';\n\n{classes}\nclass LaterPool {{}}\n");
+        assert_eq!(unread_rows(Language::TypeScript, &source), Some((2, 6)));
+        // クラスの直後の印は比較の式として読まれ、大きなエラーにならない
+        let source = format!("class FirstPool {{}}\n{classes}");
+        assert_eq!(unread_rows(Language::TypeScript, &source), Some((1, 5)));
+        assert_eq!(
+            unread_rows(Language::TypeScript, "<html><body>404</body></html>\n"),
+            Some((0, 0))
+        );
+        // 文法が読めない書き方が文の一部にあるだけのファイルと、定義の無いファイルは当たらない
+        for source in [
+            "export type * from './order';\nexport type * from './stock';\n",
+            "// comment only\n",
+            "",
+        ] {
+            assert_eq!(unread_rows(Language::TypeScript, source), None, "{source}");
+        }
+        assert_eq!(unread_rows(Language::Java, "import module org.junit.start;\n"), None);
     }
 }
