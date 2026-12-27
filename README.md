@@ -186,7 +186,7 @@ src/order.ts:4:12  warning  StockMgr  mgr: 禁止語 manager の異表記。「�
 
 - `.yogolint/baseline.json` はリポジトリにコミットし、手元と CI で同じものを使う。手で編集しない
 - 記録は「ファイル・識別子・規則・語」の組と件数なので、行がずれても外れない。ファイルや識別子の名前を変えると、新しい報告として出る
-- 記録した名前を直したら、`yogolint baseline --prune` で直した分だけを記録から除き、コミットする。直した分が残っていれば、`check` が知らせる
+- 記録した名前を直したら、`yogolint baseline --prune` で直した分だけを記録から除き、コミットする。直した分や、消したファイルの分が残っていれば、`check` が知らせる
 - `--prune` を付けない `yogolint baseline` は、その時点の報告を全て記録し直す。新しい違反まで記録してしまうので、初めて導入するときだけ使う
 - 使うのをやめるなら、`.yogolint/baseline.json` を消す
 
@@ -237,7 +237,7 @@ vim.lsp.enable("yogolint")
 | `constant-last-word-part-of-speech` | 定数名の末尾語の品詞 | info |
 | `function-noun-verb-order` | 名詞＋動詞の語順の関数名(user_delete → delete_user) | warning |
 | `non-ascii-identifier` | 英字以外を含む識別子(検査しない) | info |
-| `syntax-error` | 構文エラー内の定義(検査しない) | info |
+| `syntax-error` | 構文エラーのため検査しなかった定義・行 | info |
 
 ## 設定 `yogolint.toml`
 
@@ -276,6 +276,12 @@ allow = ["verb", "prefix"]
 severity = "info"
 allow = ["noun", "preposition"]   # started_at、引数の from / to
 ```
+
+`.gitignore` に当たるファイルと、次のディレクトリの中は、設定に書かなくても検査しない。中のファイルやディレクトリを `yogolint check` に直に指定すれば検査する:
+
+- `node_modules`
+- `Cargo.toml`・`pom.xml` の隣の `target`、`build.gradle`・`build.gradle.kts` の隣の `build`
+- `CACHEDIR.TAG`(cargo などが付ける、作り直せるファイルの印)か `pyvenv.cfg`(Python の仮想環境)があるディレクトリ
 
 品詞は verb / prefix / noun / adjective / adverb / preposition / determiner / conjunction / pronoun / interjection のいずれか。値・定数の名前がリポジトリの型名の最後の語で終われば、名詞とみなす(型 `Notify` の値 `notify`)。
 

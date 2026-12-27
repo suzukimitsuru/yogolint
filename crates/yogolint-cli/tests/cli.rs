@@ -337,6 +337,88 @@ fn baseline_prune_removes_fixed_findings_only() {
     assert!(text.contains("StockMgr") && !text.contains("OrderMgr"), "{text}");
 }
 
+#[test]
+fn check_counts_stale_records_of_removed_files() {
+    let directory = project(&[
+        ("src/order.rs", "struct OrderMgr;\n"),
+        ("src/book.rs", "struct BookMgr;\n"),
+        ("src/user.rs", "struct UserMgr;\n"),
+    ]);
+    assert!(run_command(directory.path(), &["baseline"]).status.success());
+    let stale_count = |args: &[&str]| {
+        let output = run_command(directory.path(), &[&["check", "--format", "json"], args].concat());
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        report["summary"]["stale_baseline"].as_u64().unwrap()
+    };
+    fs::remove_file(directory.path().join("src/book.rs")).unwrap();
+    assert_eq!(stale_count(&[]), 1);
+    // 一部だけを検査しても、消えたファイルは数え、検査しなかったファイルは数えない
+    fs::write(directory.path().join("src/user.rs"), "struct User;\n").unwrap();
+    assert_eq!(stale_count(&["src/order.rs"]), 1);
+    assert_eq!(stale_count(&[]), 2);
+}
+
+#[test]
+fn skips_generated_directories_by_default() {
+    let source = "struct OrderMgr;\n";
+    let directory = project(&[
+        ("Cargo.toml", ""),
+        ("src/order.rs", source),
+        ("src/target/order.rs", source),
+        ("target/debug/order.rs", source),
+        ("web/node_modules/order/order.ts", "class OrderMgr {}\n"),
+        ("cache/CACHEDIR.TAG", ""),
+        ("cache/order.rs", source),
+        ("env/pyvenv.cfg", ""),
+        ("env/lib/order.py", "class OrderMgr: ...\n"),
+        ("java/build.gradle", ""),
+        ("java/build/Order.java", "class OrderMgr {}\n"),
+    ]);
+    let paths = |args: &[&str]| -> Vec<String> {
+        let output = run_command(directory.path(), &[&["check"], args].concat());
+        let text = stdout(&output);
+        text.lines()
+            .map(|line| line.split(".rs:").next().unwrap().replace('\\', "/"))
+            .collect()
+    };
+    // `target` という名前でも、隣に Cargo.toml が無ければソースとして検査する
+    assert_eq!(paths(&[]), ["src/order", "src/target/order"]);
+    // 直に指定すれば検査する
+    assert_eq!(paths(&["target"]), ["target/debug/order"]);
+}
+
+#[test]
+fn domain_dictionary_mistakes_stop_the_check() {
+    let directory = project(&[
+        ("src/lib.rs", "fn load() {}\n"),
+        (
+            ".yogolint/dicts/domain.toml",
+            "version = 1\nlayer = \"domain\"\n[[terms]]\nword = \"shukka\"\npos = \"nuon\"\n",
+        ),
+    ]);
+    let output = run_command(directory.path(), &["check"]);
+    assert_eq!(output.status.code(), Some(2));
+    let message = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(
+        message.contains("domain.toml") && message.contains("\"nuon\""),
+        "{message}"
+    );
+}
+
+#[test]
+fn reports_lines_unread_because_of_conflict_markers() {
+    let directory = project(&[(
+        "src/order.ts",
+        "class OrderPool {}\n\n<<<<<<< HEAD\nclass UserMgr {}\n=======\nclass StockMgr {}\n>>>>>>> topic\n",
+    )]);
+    let text = stdout(&run_command(directory.path(), &["check"]));
+    assert!(
+        text.contains("src/order.ts:3:1") && text.contains("[syntax-error]"),
+        "{text}"
+    );
+    assert!(text.contains("3〜7 行目"), "{text}");
+}
+
 fn git(directory: &Path, args: &[&str]) {
     let status = Command::new("git")
         .current_dir(directory)

@@ -60,6 +60,30 @@ impl Filter {
         }
         Some(language)
     }
+
+    /// 根より下の、検査しないディレクトリ(`node_modules` など)にあるファイルか
+    pub fn is_generated(&self, path: &Path) -> bool {
+        let absolute_path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        absolute_path
+            .ancestors()
+            .skip(1)
+            .take_while(|directory| directory.starts_with(&self.root) && *directory != self.root)
+            .any(is_generated_directory)
+    }
+}
+
+/// 他人のコードやビルドの生成物を置くディレクトリか。`.gitignore` が無くても検査しない。
+/// `target`・`build` は普通の名前でもあるので、ビルドの設定ファイルが隣にあるときだけ当てる
+fn is_generated_directory(directory: &Path) -> bool {
+    let has_sibling = |name: &str| directory.with_file_name(name).is_file();
+    let is_build_output = match directory.file_name().and_then(|name| name.to_str()) {
+        Some("node_modules") => true,
+        Some("target") => has_sibling("Cargo.toml") || has_sibling("pom.xml"),
+        Some("build") => has_sibling("build.gradle") || has_sibling("build.gradle.kts"),
+        _ => false,
+    };
+    // CACHEDIR.TAG は、作り直せるファイルを置くディレクトリの印(cargo などが書く)。pyvenv.cfg は Python の仮想環境
+    is_build_output || directory.join("CACHEDIR.TAG").is_file() || directory.join("pyvenv.cfg").is_file()
 }
 
 pub fn collect(roots: &[PathBuf], filter: &Filter) -> Result<Vec<SourceFile>> {
@@ -77,7 +101,15 @@ pub fn collect(roots: &[PathBuf], filter: &Filter) -> Result<Vec<SourceFile>> {
         if !root.exists() {
             anyhow::bail!("{} が無い", root.display());
         }
-        for entry in WalkBuilder::new(root).build() {
+        // 直に指定されたディレクトリは、名前に関わらず検査する
+        let walk = WalkBuilder::new(root)
+            .filter_entry(|entry| {
+                entry.depth() == 0
+                    || !entry.file_type().is_some_and(|file_type| file_type.is_dir())
+                    || !is_generated_directory(entry.path())
+            })
+            .build();
+        for entry in walk {
             let entry = entry?;
             if !entry.file_type().is_some_and(|file_type| file_type.is_file()) {
                 continue;

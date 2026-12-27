@@ -87,8 +87,25 @@ impl Linter {
         let line_starts = line_starts(source);
         let disabled = disabled_lines(source, language.line_comment());
         let mut findings = Vec::new();
-        if extraction.skipped_in_error > 0 {
-            let (row, column_byte) = extraction.first_error.unwrap_or((0, 0));
+        let syntax_error = match extraction.unread_lines {
+            _ if extraction.skipped_in_error > 0 => Some((
+                extraction.first_error.unwrap_or((0, 0)),
+                format!("構文エラー内の定義 {} 件を検査しなかった", extraction.skipped_in_error),
+            )),
+            Some(lines) => Some((
+                (lines.first_row, lines.column_byte),
+                format!(
+                    "構文エラーのため、{} 行目の定義を読めず、検査しなかった",
+                    if lines.first_row == lines.last_row {
+                        (lines.first_row + 1).to_string()
+                    } else {
+                        format!("{}〜{}", lines.first_row + 1, lines.last_row + 1)
+                    }
+                ),
+            )),
+            None => None,
+        };
+        if let Some(((row, column_byte), message)) = syntax_error {
             let start_byte = line_starts.get(row).copied().unwrap_or(0) + column_byte;
             findings.push(Finding {
                 location: location(source, &line_starts, start_byte, start_byte),
@@ -97,7 +114,7 @@ impl Linter {
                 word: String::new(),
                 rule: Rule::SyntaxError,
                 severity: self.severity(Rule::SyntaxError),
-                message: format!("構文エラー内の定義 {} 件を検査しなかった", extraction.skipped_in_error),
+                message,
                 suggestions: vec![],
             });
         }
@@ -597,9 +614,10 @@ struct Naming {
 }
 
 /// 真偽を問う述語接頭辞(is / has / can / should)か。前置詞を兼ねる変換の接頭辞
-/// (to / from / as / into / with)は含めない
+/// (to / from / as / into / with)と、形容詞を兼ねる pre は含めない
 fn is_predicate_prefix(pos: &[String]) -> bool {
-    pos.iter().any(|part| part == "prefix") && !pos.iter().any(|part| part == "preposition")
+    let has_pos = |name: &str| pos.iter().any(|part| part == name);
+    has_pos("prefix") && !has_pos("preposition") && !has_pos("adjective")
 }
 
 /// 品詞の一覧を報告の文にする(動詞・名詞)
@@ -746,7 +764,10 @@ pub fn lemma_candidates(text: &str, dictionary: &Dictionary) -> Vec<String> {
         let min_stem = if suffix.starts_with("er") { 4 } else { 1 };
         if let Some(stem) = text.strip_suffix(suffix).filter(|stem| stem.len() >= min_stem) {
             add_candidate(stem.to_string());
-            add_candidate(format!("{stem}e"));
+            // 母音の無い語幹には e を補わない(pred → pre としない)
+            if stem.contains(['a', 'e', 'i', 'o', 'u', 'y']) {
+                add_candidate(format!("{stem}e"));
+            }
             // stopped → stop
             let bytes = stem.as_bytes();
             if bytes.len() >= 2 && bytes[bytes.len() - 1] == bytes[bytes.len() - 2] {
@@ -1082,6 +1103,19 @@ forms = ["orders"]
         assert_eq!(
             check("fn savefile() {}"),
             vec![("savefile".into(), Rule::CompoundWord, Severity::Warning)]
+        );
+        // pre と vs は許すが、連結語の部品にはしない
+        assert_eq!(check("fn pre_load(order_vs_stock: u8) {}"), vec![]);
+        assert_eq!(
+            check("fn load() { let pre_order_consumed = 0; }"),
+            vec![("consumed".into(), Rule::ValueLastWordPartOfSpeech, Severity::Info)]
+        );
+        assert_eq!(
+            check("fn load(preload: u8, pred: u8) {}"),
+            vec![
+                ("preload".into(), Rule::UnknownWord, Severity::Warning),
+                ("pred".into(), Rule::UnknownWord, Severity::Warning)
+            ]
         );
         assert_eq!(check("fn load() { let i = 0; }"), vec![]);
         assert_eq!(

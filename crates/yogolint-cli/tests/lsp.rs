@@ -312,6 +312,7 @@ fn reloads_dictionaries_and_skips_excluded_files() {
     let directory = project(&[
         ("src/lib.rs", "fn load(kingaku: u32) {}\n"),
         ("src/generated/out.rs", "fn load(kingaku: u32) {}\n"),
+        ("node_modules/order/index.ts", "function load(kingaku: number) {}\n"),
     ]);
     let file_uri = uri(&directory.path().join("src/lib.rs"));
     let generated_uri = uri(&directory.path().join("src/generated/out.rs"));
@@ -343,6 +344,11 @@ fn reloads_dictionaries_and_skips_excluded_files() {
 
     client.open(&generated_uri, "fn load(shukka: u32) {}\n");
     assert!(client.diagnostics(&generated_uri).is_empty());
+
+    // 設定に無くても、node_modules などの中は検査しない
+    let module_uri = uri(&directory.path().join("node_modules/order/index.ts"));
+    client.open(&module_uri, "function load(shukka: number) {}\n");
+    assert!(client.diagnostics(&module_uri).is_empty());
     client.stop();
 }
 

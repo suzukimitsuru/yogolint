@@ -938,8 +938,11 @@ impl<'a> Server<'a> {
     }
 }
 
-/// 文書を検査する。対象外のファイル(言語・include・exclude)なら None
+/// 文書を検査する。対象外のファイル(言語・include・exclude・生成物のディレクトリ)なら None
 fn diagnose(loaded: &mut Loaded, path: &Path, text: &str) -> Option<Diagnosis> {
+    if loaded.filter.is_generated(path) {
+        return None;
+    }
     let language = loaded.filter.language(path, false)?;
     let extraction = match loaded.linter.extract(language, text) {
         Ok(extraction) => extraction,

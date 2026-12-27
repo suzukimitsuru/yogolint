@@ -1,11 +1,12 @@
 //! 用語辞書(TOML)の読み込みと、照合用の索引。
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
+use crate::config::PARTS_OF_SPEECH;
 use crate::{Kind, Severity};
 
 /// 辞書の層。
@@ -238,17 +239,63 @@ impl DictFile {
                 message: format!("unsupported dictionary version {}", file.version),
             });
         }
-        if let Some(pos) = file
-            .words
-            .keys()
-            .find(|pos| !crate::config::PARTS_OF_SPEECH.contains(&pos.as_str()))
-        {
+        let mistakes = file.mistakes();
+        if !mistakes.is_empty() {
             return Err(DictError {
                 source_name: source_name.to_string(),
-                message: format!("unknown part of speech in [words]: {pos}"),
+                message: mistakes.join("、"),
             });
         }
         Ok(file)
+    }
+
+    /// 書いても検査に効かない項目(無い品詞、識別子の語になり得ない語、同じ語の重複)を、全て挙げる
+    fn mistakes(&self) -> Vec<String> {
+        let mut mistakes = Vec::new();
+        let term_pos = self.terms.iter().flat_map(|term| term.pos.to_vec());
+        let unknown_pos: BTreeSet<String> = term_pos
+            .chain(self.words.keys().cloned())
+            .filter(|pos| !PARTS_OF_SPEECH.contains(&pos.as_str()))
+            .collect();
+        for pos in unknown_pos {
+            mistakes.push(format!(
+                "品詞 {pos:?} は無い({} のいずれか)",
+                PARTS_OF_SPEECH.join(" / ")
+            ));
+        }
+        let term_words = self
+            .terms
+            .iter()
+            .flat_map(|term| std::iter::once(&term.word).chain(&term.forms).chain(&term.avoid));
+        let deny_words = self
+            .deny
+            .iter()
+            .flat_map(|entry| std::iter::once(&entry.word).chain(&entry.avoid));
+        let words = term_words
+            .chain(deny_words)
+            .chain(self.words.values().flatten())
+            .chain(&self.numbers.version)
+            .chain(&self.numbers.issue);
+        for word in words {
+            if word.is_empty() {
+                mistakes.push("空の語がある".to_string());
+            } else if !word.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+                mistakes.push(format!(
+                    "語 {word:?} は、どの名前にも一致しない(英字と数字だけの1語で書く)"
+                ));
+            }
+        }
+        let term_words: Vec<&str> = self.terms.iter().map(|term| term.word.as_str()).collect();
+        let deny_words: Vec<&str> = self.deny.iter().map(|entry| entry.word.as_str()).collect();
+        for (table, words) in [("[[terms]]", term_words), ("[[deny]]", deny_words)] {
+            let mut seen = HashSet::new();
+            for word in words {
+                if !word.is_empty() && !seen.insert(word.to_ascii_lowercase()) {
+                    mistakes.push(format!("{table} に語 {word:?} が2つ以上ある(1つにまとめる)"));
+                }
+            }
+        }
+        mistakes
     }
 }
 
@@ -529,6 +576,33 @@ mod tests {
         assert!(error("[[deny]]\nword = \"a\"\npos = \"noun\"\n").contains("`pos`"));
         assert!(error("[[terms]]\nword = \"a\"\nunknown = 1\n").contains("unknown"));
         assert!(DictFile::parse("test", "\n").unwrap_err().message.contains("空"));
+    }
+
+    #[test]
+    fn mistakes_are_all_reported() {
+        let parse_domain = |text: &str| DictFile::parse("test", &format!("version = 1\nlayer = \"domain\"\n{text}"));
+        let message = parse_domain(
+            "[[terms]]\nword = \"order\"\npos = [\"noun\", \"nuon\"]\n\
+             [[terms]]\nword = \"\"\n\
+             [[terms]]\nword = \"purchase order\"\n\
+             [[terms]]\nword = \"出荷\"\n\
+             [[terms]]\nword = \"Order\"\n\
+             [[deny]]\nword = \"stock\"\n[[deny]]\nword = \"stock\"\n",
+        )
+        .unwrap_err()
+        .message;
+        for part in [
+            "\"nuon\"",
+            "空の語",
+            "\"purchase order\"",
+            "\"出荷\"",
+            "[[terms]] に語 \"Order\"",
+            "[[deny]] に語 \"stock\"",
+        ] {
+            assert!(message.contains(part), "{part}: {message}");
+        }
+        // 品詞の省略、数字を含む語、許可語と禁止語の両方にある語は誤りでない
+        assert!(parse_domain("[[terms]]\nword = \"utf8\"\n[[deny]]\nword = \"utf8\"\n").is_ok());
     }
 
     #[test]
